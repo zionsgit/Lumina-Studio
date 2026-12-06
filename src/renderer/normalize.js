@@ -59,16 +59,32 @@ export function growToOutput(bg, width, height) {
   // follow the new surface too, otherwise the pattern drifts or repeats.
   // Only the final display shader follows the surface size. Render-target
   // programs intentionally keep their fixed sampling resolution.
-  const programs = [];
-  if (bg.planeShader) programs.push(bg.planeShader);
-  if (bg._planeShader) programs.push(bg._planeShader);
-  for (const program of programs) {
-    const uniforms = program && program.uniforms;
-    const resolution = uniforms && uniforms.u_resolution;
+  /* Every shader that samples against the canvas size has to follow the new
+     surface, not just the final display pass. The previous version only knew
+     about `planeShader` / `_planeShader`, so generators that keep their work
+     in another program — BigBlobBg's `_blobShader`, RandomCubesBg's
+     `_cubeShader` — kept a stale u_resolution and exported a different
+     picture than the preview. Scan the instance instead of guessing names. */
+  const seen = new Set();
+  const scaleResolution = (program) => {
+    if (!program || seen.has(program)) return;
+    seen.add(program);
+    const uniforms = program.uniforms;
+    if (!uniforms) return;
+    const resolution = uniforms.u_resolution;
     if (resolution && resolution.value) {
       resolution.value.x *= factor;
       resolution.value.y *= factor;
     }
+  };
+
+  scaleResolution(bg.planeShader);
+  scaleResolution(bg._planeShader);
+  for (const key of Object.keys(bg)) {
+    if (key === 'planeShader' || key === '_planeShader') continue;
+    if (!/shader/i.test(key)) continue;
+    const value = bg[key];
+    if (value && typeof value === 'object' && value.uniforms) scaleResolution(value);
   }
 
   return bg;

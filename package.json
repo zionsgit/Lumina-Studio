@@ -1,30 +1,15 @@
 {
   "name": "lumina-studio",
-  "version": "1.8.3",
-  "description": "Lumina Studio — ambient generative background studio with seamless MP4 export (Electron + WebGL + WebCodecs)",
-  "license": "MIT",
-  "author": "zionsgit",
-  "homepage": "https://github.com/zionsgit/Lumina-Studio#readme",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/zionsgit/Lumina-Studio.git"
-  },
-  "keywords": [
-    "electron",
-    "webgl",
-    "generative-art",
-    "backgrounds",
-    "video-export",
-    "webcodecs",
-    "mp4",
-    "color4bg"
-  ],
+  "version": "2.0.1",
+  "private": true,
+  "description": "Lumina Studio — ambient background generator and looped MP4 exporter",
   "main": "electron/main.js",
   "scripts": {
     "build:renderer": "esbuild src/renderer/app.js --bundle --format=iife --platform=browser --outfile=dist/renderer.js",
     "start": "pnpm run build:renderer && node scripts/start.js",
     "start:raw": "node scripts/start.js"
   },
+  "type": "commonjs",
   "dependencies": {
     "color4bg": "0.1.1",
     "mp4-muxer": "^5.2.2"
@@ -48,9 +33,12 @@
       "src/renderer/splash.html",
       "src/renderer/style.css",
       "src/renderer/scenes/*",
-      "src/renderer/icon.png",
+      "src/renderer/surface/*",
       "dist/renderer.js",
-      "package.json"
+      "package.json",
+      "src/renderer/logo-mark.png",
+      "src/renderer/*.png",
+      "src/renderer/thumbs/*"
     ],
     "asar": true,
     "npmRebuild": false,
@@ -77,6 +65,19 @@
       "zh_TW",
       "en",
       "en_GB"
-    ]
-  }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "${productName}-${version}-win-${arch}-portable.${ext}"
+    }
+  },
+  "author": "Internal"
 }

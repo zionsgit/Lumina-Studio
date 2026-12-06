@@ -5,17 +5,58 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Lumina Studio</title>
   <link rel="stylesheet" href="./style.css" />
+  <script>
+    /* Resolve the theme before first paint so the window never flashes the
+       wrong palette. Reading localStorage is synchronous, and the class is
+       applied to <html> before the body is parsed. */
+    (function () {
+      /* Three states: 'system' (default), 'day', 'night'.
+         'system' tracks the OS and keeps tracking it, so a user who never
+         touches the switch always gets the platform appearance, including
+         when macOS flips at sunset. */
+      var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+      var resolve = function (pref) {
+        if (pref === 'day' || pref === 'night') return pref;
+        return mq && mq.matches ? 'night' : 'day';
+      };
+      var pref = 'system';
+      try {
+        var saved = localStorage.getItem('studio.theme');
+        if (saved === 'day' || saved === 'night' || saved === 'system') pref = saved;
+      } catch (e) {}
+      document.documentElement.setAttribute('data-theme', resolve(pref));
+      document.documentElement.setAttribute('data-theme-pref', pref);
+
+      /* live OS changes only apply while the preference is 'system' */
+      if (mq) {
+        var onSystem = function () {
+          if (document.documentElement.getAttribute('data-theme-pref') !== 'system') return;
+          document.documentElement.setAttribute('data-theme', mq.matches ? 'night' : 'day');
+        };
+        if (mq.addEventListener) mq.addEventListener('change', onSystem);
+        else if (mq.addListener) mq.addListener(onSystem);
+      }
+    })();
+  </script>
 </head>
 <body>
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-dot"></span>
+        <img class="brand-mark" src="./logo-mark.png" alt="" aria-hidden="true" />
         <span class="brand-name">Lumina</span>
-        <span class="brand-tag">STUDIO</span>
       </div>
       <div class="top-actions">
         <span id="status" class="status" data-i18n="ready">就绪</span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换日间 / 夜间模式" title="切换日间 / 夜间模式">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <circle cx="12" cy="12" r="4.2"/>
+            <path d="M12 2.6v2.2M12 19.2v2.2M4.2 12H2M22 12h-2.2M6.3 6.3 4.8 4.8M19.2 19.2l-1.5-1.5M6.3 17.7l-1.5 1.5M19.2 4.8l-1.5 1.5"/>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2Z"/>
+          </svg>
+        </button>
         <button id="lang-slider" class="lang-slider" type="button" role="switch"
                 aria-checked="false" aria-label="Language / 语言">
           <span class="lang-slider-thumb"></span>
@@ -57,10 +98,6 @@
 
       <div class="section-head" data-i18n="generators">生成器</div>
       <div id="generator-list" class="generator-list"></div>
-
-      <div class="sidebar-note" data-i18n="sidebarNote">
-        14 个生成器已接入；POC 覆盖两条渲染路径。
-      </div>
     </aside>
 
     <main class="preview-pane">
@@ -122,9 +159,23 @@
           <option value="40">40 Mbps</option>
         </select></label>
       </div>
-      <div class="grid2">
-        <label class="field"><span data-i18n="inPoint">入点 (秒)</span><input id="in-point" type="number" value="0" step="0.1" min="0" /></label>
-        <label class="field"><span data-i18n="outPoint">出点 (秒)</span><input id="out-point" type="number" value="10" step="0.1" min="1" max="60" /></label>
+      <div class="range-field">
+        <div class="range-head">
+          <span data-i18n="rangeLabel">时间区间</span>
+          <span id="range-readout" class="range-readout">0.0 – 10.0s</span>
+        </div>
+        <div class="range-track" id="range-track"><div class="range-rail" id="range-rail"></div>
+          <div class="range-fill" id="range-fill"></div>
+          <button type="button" class="range-handle" id="range-in"  role="slider"
+                  aria-label="入点" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0"></button>
+          <button type="button" class="range-handle" id="range-out" role="slider"
+                  aria-label="出点" aria-valuemin="0" aria-valuemax="60" aria-valuenow="10"></button>
+        </div>
+        <div class="range-scale"><span>0s</span><span id="range-max">60s</span></div>
+        <!-- The old inputs stay in the DOM (hidden) so readSettings() and every
+             export path keep reading them unchanged; the sliders write here. -->
+        <input id="in-point"  type="hidden" value="0" />
+        <input id="out-point" type="hidden" value="10" />
       </div>
       <div class="preset-row">
         <label for="loop-mode" data-i18n="loop">循环</label>
@@ -173,7 +224,7 @@
     </div>
   </div>
 
-  <div class="signature">ZION DESIGN</div>
+  <div class="signature" id="signature">ZION DESIGN</div>
 
   <div id="palette-modal" class="modal" aria-hidden="true">
     <div class="palette-panel" role="dialog" aria-modal="true" aria-labelledby="palette-title">

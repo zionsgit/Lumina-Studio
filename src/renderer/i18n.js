@@ -65,6 +65,7 @@ export const I18N = {
     bitrate: '码率',
     inPoint: '入点 (秒)',
     outPoint: '出点 (秒)',
+    rangeLabel: '时间区间',
     loop: '循环',
     loopCrossfade: '交叉淡化',
     loopPingpong: '正倒放',
@@ -161,6 +162,7 @@ export const I18N = {
     bitrate: 'Bitrate',
     inPoint: 'In (s)',
     outPoint: 'Out (s)',
+    rangeLabel: 'Time range',
     loop: 'Loop',
     loopCrossfade: 'Crossfade',
     loopPingpong: 'Ping-pong',
@@ -194,20 +196,23 @@ export const I18N = {
 };
 
 export const GEN_I18N = {
-  'ambient-light': { name: '环境光', sub: '卷曲噪声 · 离屏渲染' },
-  'aesthetic-fluid': { name: '唯美流体', sub: '流体渐变 · 离屏渲染' },
-  'abstract-shape': { name: '抽象形状', sub: '噪声形状' },
-  'big-blob': { name: '大色团', sub: '柔和色团' },
-  'blur-dot': { name: '模糊圆点', sub: '柔和圆点' },
-  'blur-gradient': { name: '模糊渐变', sub: '柔和渐变' },
-  'chaos-waves': { name: '混沌波纹', sub: '波纹场' },
-  'curve-gradient': { name: '曲线渐变', sub: '曲线色带' },
-  'grid-array': { name: '网格阵列', sub: '动态网格' },
-  'random-cubes': { name: '随机立方', sub: '立方块' },
-  'step-gradient': { name: '阶梯渐变', sub: '阶梯色带' },
-  'swirling-curves': { name: '旋转曲线', sub: '曲线场' },
-  'triangles-mosaic': { name: '三角马赛克', sub: '三角场' },
-  'wavy-waves': { name: '波浪', sub: '波浪色带' }
+  /* Names are WHAT IT DOES, not a vibe: every one is 「动作 + 对象」 in four
+     characters where possible, and every subtitle follows one format —
+     「宾语 + 动作」 — so the list reads as a consistent catalogue. */
+  'ambient-light':    { name: '光晕漂移', sub: '色雾缓慢游移' },
+  'aesthetic-fluid':  { name: '绸面流动', sub: '绸面相互推挤' },
+  'abstract-shape':   { name: '形状扭动', sub: '形体持续变形' },
+  'big-blob':         { name: '色块呼吸', sub: '色团胀缩聚合' },
+  'blur-dot':         { name: '圆点浮游', sub: '光点柔散飘动' },
+  'blur-gradient':    { name: '柔焦推移', sub: '色带虚化流动' },
+  'chaos-waves':      { name: '波纹交错', sub: '波峰彼此推挤' },
+  'curve-gradient':   { name: '曲线滑移', sub: '色带沿线爬行' },
+  'grid-array':       { name: '方格起伏', sub: '方格成排律动' },
+  'random-cubes':     { name: '方块游走', sub: '立方缓慢漂移' },
+  'step-gradient':    { name: '色阶跳变', sub: '层级逐格切换' },
+  'swirling-curves':  { name: '曲线缠绕', sub: '细线螺旋缠绕' },
+  'triangles-mosaic': { name: '三角翻面', sub: '三角面片翻转' },
+  'wavy-waves':       { name: '波带起伏', sub: '横向波纹升降' }
 };
 
 export const PARAM_I18N = {

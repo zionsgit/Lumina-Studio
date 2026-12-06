@@ -108,7 +108,12 @@ function createSplash() {
     roundedCorners: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false }
   });
-  win.loadFile(path.join(__dirname, '../src/renderer/splash.html'));
+  /* Pass the real version so the splash can never disagree with the app it is
+     introducing. The theme is read from localStorage inside the splash, which
+     shares the app's origin. */
+  win.loadFile(path.join(__dirname, '../src/renderer/splash.html'), {
+    query: { v: app.getVersion() }
+  });
   win.once('ready-to-show', () => win.show());
   return win;
 }
@@ -324,17 +329,40 @@ app.whenReady().then(() => {
       }, 20000);
     } catch (e) { console.error('[studio] splash failed', e); }
   }
+  ipcMain.handle('app-version', () => app.getVersion());
+
   ipcMain.handle('save-file', async (_event, { buffer, defaultName }) => {
+    /* The filter list used to be hard-coded with MP4 first. macOS selects the
+       first filter by default, so saving a PNG produced a file called
+       "... .mp4" containing PNG bytes — a corrupt image with a video name.
+       Put the filter that matches the payload first, and force the extension
+       to match too. */
+    const ext = (String(defaultName || '').split('.').pop() || '').toLowerCase();
+    const isPng = ext === 'png';
+    const filters = isPng
+      ? [
+          { name: 'PNG 图片 / Image', extensions: ['png'] },
+          { name: 'MP4 视频 / Video', extensions: ['mp4'] }
+        ]
+      : [
+          { name: 'MP4 视频 / Video', extensions: ['mp4'] },
+          { name: 'PNG 图片 / Image', extensions: ['png'] }
+        ];
+
     const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
       defaultPath: defaultName,
-      filters: [
-        { name: 'MP4 视频 / Video', extensions: ['mp4'] },
-        { name: 'PNG 图片 / Image', extensions: ['png'] },
-      ]
+      filters
     });
     if (canceled || !filePath) return null;
-    await fs.promises.writeFile(filePath, Buffer.from(buffer));
-    return filePath;
+
+    /* Never trust the dialog's extension: if the user typed a wrong one the
+       bytes would not match their name. Keep whatever the payload is. */
+    let target = filePath;
+    const want = isPng ? '.png' : '.mp4';
+    if (!target.toLowerCase().endsWith(want)) target += want;
+
+    await fs.promises.writeFile(target, Buffer.from(buffer));
+    return target;
   });
   ipcMain.handle('save-buffer-direct', async (_event, { buffer, filePath }) => {
     await fs.promises.writeFile(filePath, Buffer.from(buffer));

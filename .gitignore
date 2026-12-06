@@ -1,7 +1,7 @@
 node_modules/
 release/
 release-win/
-dist/
-.publish/
+electron-win-x64/
+
 .DS_Store
 *.log

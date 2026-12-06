@@ -1,17 +1,105 @@
-:root {
-  --bg: #0a0a0b;
-  --panel: #101012;
-  --panel-2: #141416;
-  --line: #26262a;
-  --line-soft: #1d1d20;
-  --text: #e9e6df;
-  --muted: #8f8b82;
-  --dim: #66635d;
-  --gold: #c8a15a;
-  --gold-soft: #8d6f3b;
-  --danger: #e06a5a;
-  --radius: 8px;
+/* ------------------------------------------------------------------ *
+ * Design tokens
+ *
+ * One token set, two themes. Every surface, text and border colour in the
+ * app is declared here and nowhere else, so switching theme is a single
+ * attribute flip on <html> rather than a second stylesheet.
+ *
+ * Palette rules:
+ *   - neutral scale only (white / grey / near-black)
+ *   - ONE accent, reserved for interactive affordances
+ *   - no gradients, no glass, no heavy shadows
+ *
+ * `data-theme` on <html> selects the theme; the boot script sets it before
+ * first paint so the window never flashes the wrong palette.
+ * ------------------------------------------------------------------ */
+
+/* ---------- day (default) ---------- */
+:root,
+[data-theme="day"] {
+  --canvas:        #ffffff;   /* window / page background */
+  --canvas-alt:    #f5f5f7;   /* recessed panels, preview well */
+  --surface:       #ffffff;   /* raised cards */
+  --surface-hover: #f5f5f7;
+
+  --ink:           #1d1d1f;   /* primary text */
+  --ink-muted:     #6e6e73;   /* secondary text */
+  --ink-subtle:    #86868b;   /* tertiary / captions */
+
+  --hairline:      #d2d2d7;   /* 1px separators */
+  --hairline-soft: #e8e8ed;   /* quieter separators */
+
+  /* Warm orange: the artwork is red-orange, so a cool accent fought it.
+     #C2410C holds white text at AA contrast on the filled button. */
+  --accent:        #c2410c;
+  --accent-hover:  #a83609;
+  --accent-ink:    #ffffff;   /* text on an accent fill */
+  --accent-wash:   rgba(194, 65, 12, 0.09);
+
+  --danger:        #d70015;
+  --success:       #1d8348;
+
+  --focus-ring:    rgba(194, 65, 12, 0.45);
+  --shadow-card:   0 4px 24px rgba(0, 0, 0, 0.08);
+  --shadow-float:  0 18px 48px rgba(0, 0, 0, 0.16);
+  --scrim:         rgba(0, 0, 0, 0.32);
+
+  --radius:        12px;   /* cards, panels */
+  --radius-sm:     8px;    /* inputs, chips, buttons */
+  --radius-xs:     5px;    /* thumbnails, swatches */
+  --radius-lg:     18px;   /* floating panels */
+  --radius-pill:   980px;
+
+  color-scheme: light;
+}
+
+/* ---------- night ---------- */
+[data-theme="night"] {
+  --canvas:        #000000;
+  --canvas-alt:    #161617;
+  --surface:       #1c1c1e;
+  --surface-hover: #2a2a2c;
+
+  --ink:           #f5f5f7;
+  --ink-muted:     #a1a1a6;
+  --ink-subtle:    #6e6e73;
+
+  --hairline:      #38383a;
+  --hairline-soft: #2c2c2e;
+
+  --accent:        #fb923c;
+  --accent-hover:  #fdba74;
+  --accent-ink:    #1a0d04;
+  --accent-wash:   rgba(251, 146, 60, 0.16);
+
+  --danger:        #ff6961;
+  --success:       #5bd68a;
+
+  --focus-ring:    rgba(251, 146, 60, 0.5);
+  --shadow-card:   0 4px 24px rgba(0, 0, 0, 0.5);
+  --shadow-float:  0 18px 48px rgba(0, 0, 0, 0.7);
+  --scrim:         rgba(0, 0, 0, 0.6);
+
   color-scheme: dark;
+}
+
+/* ---------- legacy token aliases ----------
+   The original stylesheet and app.js both refer to the old names. Mapping
+   them onto the new scale keeps every existing rule working while the
+   palette itself is defined in exactly one place above. */
+:root,
+[data-theme="day"],
+[data-theme="night"] {
+  --bg:        var(--canvas);
+  --panel:     var(--canvas-alt);
+  --panel-2:   var(--surface);
+  --line:      var(--hairline);
+  --line-soft: var(--hairline-soft);
+  --text:      var(--ink);
+  --muted:     var(--ink-muted);
+  --dim:       var(--ink-subtle);
+  --gold:      var(--accent);
+  --gold-soft: var(--accent-hover);
 }
 
 * { box-sizing: border-box; }
@@ -27,7 +115,12 @@ html, body {
   font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI",
                "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei",
                "Hiragino Sans GB", sans-serif;
-  font-size: 12px;
+  /* 13px is the floor for a tool people read all day. Anything smaller was
+     raised in the rules below; the fixed heights that used to hold 8-10px text
+     were widened with them so nothing clips. */
+  font-size: 13px;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -52,7 +145,8 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   padding: 0 18px 0 88px;
   border-bottom: 1px solid var(--line-soft);
   -webkit-app-region: drag;
-  background: linear-gradient(180deg, #121214, #0d0d0f);
+  /* matches the app ground: the chrome should not read as a separate slab */
+  background: var(--canvas-alt);
 }
 .brand {
   position: absolute;
@@ -67,42 +161,75 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .brand-dot {
   width: 7px; height: 7px; border-radius: 50%;
   background: var(--gold);
-  box-shadow: 0 0 0 4px rgba(200, 161, 90, 0.08);
+  box-shadow: 0 0 0 4px var(--hairline-soft);
 }
-.brand-name { font-weight: 650; letter-spacing: 0.02em; font-size: 13px; }
+.brand-name { font-weight: 600; letter-spacing: 0.02em; font-size: 13px; }
+/* App mark sits beside the wordmark. The source art is a dark rounded square,
+   so it needs a hairline and a matching radius to read as a deliberate logo
+   rather than a stray thumbnail on the light theme. */
+.brand-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  display: block;
+  box-shadow: 0 0 0 1px var(--hairline);
+}
 .brand-tag {
-  font-size: 9px; letter-spacing: 0.14em; color: var(--gold);
-  border: 1px solid rgba(200, 161, 90, 0.35);
-  padding: 2px 5px; border-radius: 3px;
+  font-size: 11px; letter-spacing: 0.14em; color: var(--gold);
+  border: 1px solid var(--focus-ring);
+  padding: 2px 5px; border-radius: var(--radius-xs);
 }
 .top-actions { display: flex; align-items: center; gap: 12px; -webkit-app-region: no-drag; }
-.status { color: var(--muted); font-size: 11px; max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status { color: var(--muted); font-size: 13px; max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status.err { color: var(--danger); }
-.status.ok { color: #9fbf8a; }
+.status.ok { color: var(--success); }
 
-/* buttons */
+/* buttons
+   Two weights only: a filled pill for the primary action, quiet text buttons
+   for everything else. No outlines on the primary; no bold labels. */
 .btn {
-  border: 1px solid var(--line);
-  background: var(--panel-2);
-  color: var(--text);
-  border-radius: 6px;
-  padding: 7px 12px;
+  border: 1px solid transparent;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--radius-pill);
+  padding: 7px 16px;
   cursor: pointer;
-  font-size: 11px;
-  transition: border-color .15s, background .15s, opacity .15s;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background .18s ease, color .18s ease, opacity .18s ease;
   -webkit-app-region: no-drag;
 }
-.btn:hover { border-color: #3a3a3f; background: #1a1a1d; }
+.btn:hover { background: var(--surface-hover); }
+.btn:active { opacity: .72; }
+.btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
 .btn.primary {
-  background: var(--gold);
-  border-color: var(--gold);
-  color: #17120a;
-  font-weight: 650;
+  /* Greyscale on purpose: the UI holds no colour at all now, so the export
+     actions are ranked by weight (solid vs outline) rather than by hue. */
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--canvas);
+  font-weight: 500;
 }
-.btn.primary:hover { background: #d3ad66; border-color: #d3ad66; }
-.btn.primary:disabled { opacity: .45; cursor: default; }
-.btn.subtle { width: 100%; margin-top: 8px; color: var(--muted); }
-.btn.icon { min-width: 64px; }
+.btn.primary:hover { background: var(--ink-muted); border-color: var(--ink-muted); }
+.btn.primary:disabled { opacity: .4; cursor: default; }
+.btn.subtle {
+  width: 100%;
+  margin-top: 8px;
+  color: var(--ink-muted);
+  background: var(--surface);
+  border-color: var(--hairline-soft);
+}
+.btn.subtle:hover { color: var(--ink); border-color: var(--hairline); }
+.btn.icon {
+  min-width: 64px;
+  /* transport buttons sit on the bar, not on a card, so they need their own
+     surface and border to read as controls in both themes */
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+}
+.btn.icon:hover { background: var(--surface-hover); border-color: var(--ink-subtle); }
 
 /* sidebar */
 .sidebar {
@@ -112,7 +239,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   background: var(--panel);
 }
 .section-head {
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--dim);
@@ -127,31 +254,45 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   align-items: center;
   gap: 10px;
   border: 1px solid var(--line-soft);
-  background: #0d0d0f;
-  border-radius: 7px;
+  background: var(--canvas-alt);
+  border-radius: var(--radius-sm);
   padding: 9px 10px;
   cursor: pointer;
   text-align: left;
   transition: border-color .15s, background .15s;
 }
-.gen-item:hover { border-color: #35353a; }
+.gen-item:hover { border-color: var(--hairline); }
 .gen-item.active {
-  border-color: var(--gold-soft);
-  background: linear-gradient(180deg, rgba(200,161,90,.10), rgba(200,161,90,.03));
+  border-color: var(--ink);
+  background: var(--accent-wash);
 }
 .gen-thumb {
-  width: 30px; height: 30px; border-radius: 6px; flex: none;
-  border: 1px solid rgba(255,255,255,.08);
+  /* a 16:9 frame reads as "a picture of the output"; a square chip read as a
+     colour tag and told you nothing */
+  width: 44px;
+  height: 26px;
+  border-radius: var(--radius-xs);
+  flex: none;
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+  background: #000;
+  position: relative;
+}
+.gen-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .gen-meta { min-width: 0; }
-.gen-name { font-size: 11.5px; font-weight: 600; color: var(--text); }
-.gen-sub { font-size: 9px; color: var(--dim); margin-top: 2px; }
+.gen-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.gen-sub { font-size: 11px; color: var(--dim); margin-top: 2px; }
 
 .color-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .color-chip {
   height: 30px;
-  border-radius: 5px;
-  border: 1px solid rgba(255,255,255,.12);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
   overflow: hidden;
   position: relative;
   cursor: pointer;
@@ -167,19 +308,27 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   cursor: pointer;
 }
 
-.field { display: flex; flex-direction: column; gap: 5px; font-size: 10px; color: var(--muted); }
+.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
 .field input, .field select, .preset-row select, .preset-row input {
   width: 100%;
-  background: #0c0c0e;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  padding: 6px 7px;
+  background: var(--canvas-alt);
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-sm);
+  padding: 6px 9px;
   outline: none;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text);
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
+/* A soft accent ring instead of a hard border change: it reads as focus
+   without adding visual noise to a dense panel. */
 .field input:focus, .field select:focus, .preset-row select:focus, .preset-row input:focus {
-  border-color: var(--gold-soft);
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px var(--hairline-soft);
+}
+.field input:disabled, .field select:disabled {
+  opacity: .45;
+  cursor: not-allowed;
 }
 .sidebar .field { margin-top: 16px; }
 
@@ -188,7 +337,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: 11px;
   line-height: 1.55;
 }
 
@@ -197,9 +346,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background:
-    radial-gradient(1200px 500px at 50% 0%, rgba(255,255,255,.035), transparent 70%),
-    var(--bg);
+  background: var(--canvas-alt);
 }
 .preview-wrap {
   flex: 1;
@@ -215,10 +362,14 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   max-height: 100%;
   aspect-ratio: 3840 / 708;
   position: relative;
-  border-radius: 10px;
+  border-radius: var(--radius);
   overflow: hidden;
+  /* The artwork itself is black in most generators, so the well stays black in
+     both themes; only the hairline around it follows the theme. */
   background: #000;
-  box-shadow: 0 0 0 1px rgba(255,255,255,.07), 0 24px 60px rgba(0,0,0,.45);
+  /* no ring: the artwork is the edge. A 1px outline read as a stray white
+     frame on the light theme. */
+  box-shadow: var(--shadow-card);
 }
 #stage { position: absolute; inset: 0; }
 /* The render surface is pinned to a fixed pixel size; CSS only scales it.
@@ -237,13 +388,12 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   position: absolute;
   right: 42px;
   bottom: 26px;
-  color: rgba(255,255,255,.55);
-  background: rgba(0,0,0,.35);
-  border: 1px solid rgba(255,255,255,.12);
-  backdrop-filter: blur(8px);
+  color: rgba(255,255,255,.72);
+  background: rgba(0,0,0,.55);
+  border: 0;
   padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 9.5px;
+  border-radius: var(--radius-xs);
+  font-size: 11px;
   letter-spacing: .08em;
   pointer-events: none;
 }
@@ -254,11 +404,12 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   align-items: center;
   gap: 14px;
   padding: 0 30px;
-  background: rgba(10,10,11,.7);
+  /* same ground as the top bar, so the two chrome strips match the app */
+  background: var(--canvas-alt);
 }
 .scrub { flex: 1; accent-color: var(--gold); height: 2px; }
-.time-label { width: 58px; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 10.5px; }
-.transport-hint { color: var(--dim); font-size: 9.5px; }
+.time-label { width: 58px; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.transport-hint { color: var(--dim); font-size: 11px; }
 
 /* inspector */
 .inspector {
@@ -274,31 +425,31 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   gap: 6px 10px;
   align-items: center;
 }
-.param label { color: var(--muted); font-size: 10.5px; }
-.param output { color: var(--text); font-size: 10px; text-align: right; font-variant-numeric: tabular-nums; }
+.param label { color: var(--muted); font-size: 12px; }
+.param output { color: var(--text); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
 .param input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--gold); }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .grid2 .field { margin: 0; }
 .preset-row { display: grid; grid-template-columns: 68px 1fr; align-items: center; gap: 10px; margin-top: 10px; }
-.preset-row label { color: var(--muted); font-size: 10.5px; }
+.preset-row label { color: var(--muted); font-size: 12px; }
 .preset-row input[type="number"] { width: 100%; }
 .export-summary {
   margin-top: 14px;
   padding: 10px;
   border: 1px solid var(--line-soft);
-  border-radius: 6px;
-  background: #0c0c0e;
+  border-radius: var(--radius-sm);
+  background: var(--canvas-alt);
   color: var(--muted);
-  font-size: 9.8px;
+  font-size: 12px;
   line-height: 1.65;
   font-variant-numeric: tabular-nums;
 }
-.progress-track { height: 3px; background: #1b1b1e; border-radius: 2px; margin-top: 14px; overflow: hidden; }
+.progress-track { height: 3px; background: var(--hairline-soft); border-radius: var(--radius-xs); margin-top: 14px; overflow: hidden; }
 .progress-bar { height: 100%; width: 0%; background: var(--gold); transition: width .12s linear; }
-.progress-text { color: var(--dim); font-size: 9.5px; margin-top: 7px; min-height: 13px; }
+.progress-text { color: var(--dim); font-size: 11px; margin-top: 7px; min-height: 13px; }
 
 ::-webkit-scrollbar { width: 8px; }
-::-webkit-scrollbar-thumb { background: #2a2a2e; border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: var(--hairline); border-radius: var(--radius-xs); }
 ::-webkit-scrollbar-track { background: transparent; }
 
 .lang-switch {
@@ -306,7 +457,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   align-items: center;
   height: 28px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   margin-right: 2px;
 }
@@ -316,15 +467,15 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   background: transparent;
   color: var(--dim);
   padding: 0 9px;
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
   transition: background .15s, color .15s;
 }
 .lang-switch button:hover { color: var(--muted); }
 .lang-switch button.active {
-  background: var(--gold);
-  color: #17120a;
-  font-weight: 650;
+  background: var(--ink);
+  color: var(--canvas);
+  font-weight: 600;
 }
 
 /* locale-independent layout: fixed slots for translated labels */
@@ -334,19 +485,22 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   text-align: right;
   max-width: none;
 }
+/* Export buttons match the language switch (74x28) so the top bar reads as
+   one row of equal-weight controls instead of two oversized CTAs. */
 #btn-export,
 #btn-png {
-  width: 104px;
-  flex: 0 0 104px;
-  padding-left: 0;
-  padding-right: 0;
+  width: 76px;
+  flex: 0 0 76px;
+  height: 28px;
+  padding: 0;
+  font-size: 12px;
 }
 #btn-play { width: 66px; min-width: 66px; padding-left: 0; padding-right: 0; }
 .time-label { width: 58px; flex: 0 0 58px; white-space: nowrap; }
 .transport-hint { width: 112px; flex: 0 0 112px; text-align: right; white-space: nowrap; }
 .lang-switch { width: 78px; flex: 0 0 78px; }
 .lang-switch button { flex: 1 1 0; width: auto; padding: 0; text-align: center; }
-.gen-item { height: 50px; padding: 8px 10px; }
+.gen-item { height: 56px; padding: 9px 10px; }
 .gen-meta { flex: 1 1 auto; min-width: 0; }
 .gen-name, .gen-sub {
   display: block;
@@ -385,7 +539,7 @@ button, input, select { line-height: 1.2; }
 .btn.subtle { height: 30px; }
 .btn.primary { height: 30px; }
 .btn.icon { height: 30px; }
-#btn-export { height: 30px; }
+#btn-export { height: 28px; }
 .status {
   height: 30px;
   line-height: 30px;
@@ -394,16 +548,16 @@ button, input, select { line-height: 1.2; }
   white-space: nowrap;
 }
 .section-head {
-  height: 12px;
-  line-height: 12px;
+  height: 14px;
+  line-height: 14px;
 }
 .field {
   gap: 5px;
 }
 .field label, .field > span {
   display: block;
-  height: 14px;
-  line-height: 14px;
+  height: 16px;
+  line-height: 16px;
 }
 .field input, .field select {
   height: 27px;
@@ -411,7 +565,7 @@ button, input, select { line-height: 1.2; }
   padding-top: 0;
   padding-bottom: 0;
 }
-.sidebar .field { height: 46px; }
+.sidebar .field { height: 50px; }
 .preset-row {
   height: 27px;
   align-items: center;
@@ -430,23 +584,23 @@ button, input, select { line-height: 1.2; }
   padding-bottom: 0;
 }
 .param {
-  height: 38px;
-  grid-template-rows: 16px 14px;
+  height: 42px;
+  grid-template-rows: 18px 14px;
   gap: 6px 10px;
   align-content: center;
 }
 .param label, .param output {
-  height: 16px;
-  line-height: 16px;
+  height: 18px;
+  line-height: 18px;
   display: block;
 }
 .param input[type="range"] { height: 14px; margin: 0; }
-.gen-name { line-height: 14px; height: 14px; }
-.gen-sub { line-height: 12px; height: 12px; }
-.time-label { height: 16px; line-height: 16px; }
-.transport-hint { height: 16px; line-height: 16px; }
+.gen-name { line-height: 16px; height: 16px; }
+.gen-sub { line-height: 14px; height: 14px; }
+.time-label { height: 18px; line-height: 18px; }
+.transport-hint { height: 18px; line-height: 18px; }
 .export-summary { line-height: 1.65; }
-.progress-text { height: 14px; line-height: 14px; }
+.progress-text { height: 16px; line-height: 16px; }
 
 /* palette presets modal */
 .modal {
@@ -455,8 +609,7 @@ button, input, select { line-height: 1.2; }
   display: none;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.64);
-  backdrop-filter: blur(10px);
+  background: var(--scrim);
   z-index: 100;
 }
 .modal.open { display: flex; }
@@ -466,10 +619,10 @@ button, input, select { line-height: 1.2; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid #2a2a2e;
-  border-radius: 14px;
-  background: #0f0f11;
-  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
 }
 .palette-head {
   height: 64px;
@@ -478,18 +631,18 @@ button, input, select { line-height: 1.2; }
   align-items: center;
   justify-content: space-between;
   padding: 0 18px 0 22px;
-  border-bottom: 1px solid #222226;
+  border-bottom: 1px solid var(--hairline-soft);
 }
 .palette-head h2 {
   margin: 0;
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--text);
 }
 .palette-head p {
   margin: 4px 0 0;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 12px;
   color: var(--dim);
 }
@@ -497,21 +650,21 @@ button, input, select { line-height: 1.2; }
   width: 30px;
   height: 30px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--panel-2);
   color: var(--muted);
   font-size: 17px;
   line-height: 1;
   cursor: pointer;
 }
-.modal-close:hover { color: var(--text); border-color: #3a3a3f; }
+.modal-close:hover { color: var(--text); border-color: var(--hairline); }
 .palette-body { flex: 1; min-height: 0; display: flex; }
 .palette-cats {
   width: 178px;
   flex: 0 0 178px;
   padding: 10px 10px;
   overflow-y: auto;
-  border-right: 1px solid #222226;
+  border-right: 1px solid var(--hairline-soft);
 }
 .palette-cat {
   width: 100%;
@@ -521,21 +674,21 @@ button, input, select { line-height: 1.2; }
   gap: 9px;
   padding: 0 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
-.palette-cat:hover { background: #18181b; color: #ddd; }
-.palette-cat.active { background: rgba(200, 161, 90, 0.12); color: #e8c98a; }
+.palette-cat:hover { background: var(--surface-hover); color: var(--ink); }
+.palette-cat.active { background: var(--surface-hover); color: var(--ink); font-weight: 500; }
 .palette-cat .dot {
   width: 8px;
   height: 8px;
   flex: none;
   border-radius: 50%;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18);
+  box-shadow: 0 0 0 1px var(--hairline);
 }
 .palette-grid {
   flex: 1;
@@ -552,25 +705,25 @@ button, input, select { line-height: 1.2; }
   flex-direction: column;
   gap: 7px;
   padding: 8px;
-  border: 1px solid #242427;
-  border-radius: 8px;
-  background: #141416;
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   cursor: pointer;
   text-align: left;
 }
-.palette-card:hover { border-color: rgba(200, 161, 90, 0.5); background: #18181a; }
+.palette-card:hover { border-color: var(--focus-ring); background: var(--surface-hover); }
 .palette-strip {
   display: flex;
   width: 100%;
   height: 26px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
 }
 .palette-strip span { flex: 1; min-width: 0; }
 .palette-name {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 13px;
-  color: #b9b4aa;
+  color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -580,15 +733,18 @@ button, input, select { line-height: 1.2; }
 }
 
 .signature {
+  /* the version tag sits right next to the wordmark so it is trivial to
+     confirm which build is on screen */
+  display: flex; align-items: center; gap: 6px;
   position: fixed;
   right: 16px;
   bottom: 8px;
   z-index: 40;
-  font-size: 8px;
+  font-size: 10px;
   line-height: 1;
   letter-spacing: 0.24em;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.18);
+  color: var(--ink-subtle); opacity: .55;
   pointer-events: none;
   user-select: none;
 }
@@ -607,19 +763,19 @@ button, input, select { line-height: 1.2; }
   border: 0;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.45);
-  color: rgba(255, 255, 255, 0.5);
-  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
   line-height: 18px;
   text-align: center;
   cursor: pointer;
 }
 .palette-star:hover { color: #fff; background: rgba(0, 0, 0, 0.65); }
-.palette-star.fav { color: #e8c98a; }
+.palette-star.fav { color: #fff; }
 .palette-empty {
   grid-column: 1 / -1;
   padding: 44px 10px;
   text-align: center;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--dim);
 }
 
@@ -630,15 +786,15 @@ button, input, select { line-height: 1.2; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid #2a2a2e;
-  border-radius: 14px;
-  background: #0f0f11;
-  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
 }
 .scene-body { padding: 16px 18px 20px; overflow-y: auto; }
 .scene-section-label {
   margin: 0 0 10px;
-  font-size: 9px;
+  font-size: 11px;
   line-height: 12px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -654,24 +810,24 @@ button, input, select { line-height: 1.2; }
   flex-direction: column;
   gap: 8px;
   padding: 6px;
-  border: 1px solid #242427;
-  border-radius: 10px;
-  background: #141416;
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius);
+  background: var(--surface);
   text-align: left;
   cursor: pointer;
 }
-.scene-card:hover { border-color: rgba(200, 161, 90, 0.5); background: #18181a; }
+.scene-card:hover { border-color: var(--focus-ring); background: var(--surface-hover); }
 .scene-thumb {
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: #000;
 }
 .scene-meta { padding: 0 2px 2px; }
 .scene-name {
-  font-size: 11px;
+  font-size: 13px;
   line-height: 14px;
   font-weight: 600;
   color: var(--text);
@@ -681,7 +837,7 @@ button, input, select { line-height: 1.2; }
 }
 .scene-theme {
   margin-top: 3px;
-  font-size: 9px;
+  font-size: 11px;
   line-height: 12px;
   color: var(--dim);
   white-space: nowrap;
@@ -693,7 +849,7 @@ button, input, select { line-height: 1.2; }
 }
 
 .modal-close:focus { outline: none; }
-.modal-close:focus-visible { outline: 1px solid rgba(200, 161, 90, 0.55); outline-offset: 2px; }
+.modal-close:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: 2px; }
 
 /* ---------- (6) iPhone-style language slider ---------- */
 .lang-slider {
@@ -704,20 +860,26 @@ button, input, select { line-height: 1.2; }
   display: flex;
   align-items: center;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: #17171a;
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-pill);
+  background: var(--canvas-alt);
   cursor: pointer;
   overflow: hidden;
+  transition: border-color .18s ease;
 }
+.lang-slider:hover { border-color: var(--hairline); }
+.lang-slider:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* A neutral pill thumb with ink text on it: maximum contrast in both themes,
+   and it keeps the accent reserved for real actions. */
 .lang-slider-thumb {
   position: absolute;
   top: 3px;
   left: 3px;
   width: 34px;
   height: 20px;
-  border-radius: 999px;
-  background: var(--gold);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16), 0 0 0 1px var(--hairline-soft);
   transition: transform .22s cubic-bezier(.4,.9,.3,1);
   z-index: 1;
 }
@@ -727,14 +889,15 @@ button, input, select { line-height: 1.2; }
   z-index: 2;
   flex: 1 1 0;
   text-align: center;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--dim);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-subtle);
   transition: color .18s;
 }
 .lang-slider[aria-checked="false"] .lang-slider-opt[data-lang-opt="zh"],
 .lang-slider[aria-checked="true"] .lang-slider-opt[data-lang-opt="en"] {
-  color: #17120a;
+  color: var(--ink);
+  font-weight: 600;
 }
 
 /* ---------- (3) lightness / saturation steppers ---------- */
@@ -746,7 +909,7 @@ button, input, select { line-height: 1.2; }
   margin-top: 8px;
   height: 30px;
 }
-.adjust-label { font-size: 10px; color: var(--muted); }
+.adjust-label { font-size: 12px; color: var(--muted); }
 .btn.step {
   width: 30px;
   height: 26px;
@@ -758,7 +921,7 @@ button, input, select { line-height: 1.2; }
   justify-content: center;
 }
 .adjust-row output {
-  font-size: 10px;
+  font-size: 12px;
   text-align: center;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -768,15 +931,15 @@ button, input, select { line-height: 1.2; }
 .name-panel {
   width: min(380px, 88vw);
   padding: 22px;
-  border: 1px solid #2a2a2e;
-  border-radius: 12px;
-  background: #121215;
-  box-shadow: 0 30px 90px rgba(0,0,0,.6);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
 }
 .name-title {
   margin: 0 0 14px;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--text);
 }
 .name-input {
@@ -784,13 +947,13 @@ button, input, select { line-height: 1.2; }
   height: 34px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #0b0b0d;
+  border-radius: var(--radius-sm);
+  background: var(--canvas-alt);
   color: var(--text);
   font-size: 12px;
   outline: none;
 }
-.name-input:focus { border-color: var(--gold-soft); }
+.name-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
 .name-actions {
   margin-top: 16px;
   display: flex;
@@ -810,17 +973,17 @@ button, input, select { line-height: 1.2; }
   border: 0;
   border-radius: 50%;
   background: rgba(0,0,0,.55);
-  color: rgba(255,255,255,.6);
+  color: rgba(255,255,255,.72);
   font-size: 12px;
   line-height: 18px;
   text-align: center;
   cursor: pointer;
 }
-.preset-remove:hover { color: #fff; background: rgba(200,60,50,.85); }
+.preset-remove:hover { color: #fff; background: var(--danger); }
 .scene-empty, .palette-empty-inline {
   grid-column: 1 / -1;
   padding: 18px 4px;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--dim);
 }
 
@@ -830,7 +993,7 @@ button, input, select { line-height: 1.2; }
   flex-direction: row;
   overflow: hidden;
   padding: 0;
-  border: 1px solid rgba(255,255,255,.08);
+  border: 1px solid var(--hairline);
 }
 .scene-thumb.scene-swatch > span {
   flex: 1 1 0;
@@ -850,4 +1013,275 @@ button, input, select { line-height: 1.2; }
   top: 10px;
   right: 10px;
   z-index: 3;
+}
+
+/* ------------------------------------------------------------------ *
+ * Inspector groups
+ *
+ * Only generators that declare `groups` use these (currently the surface
+ * one, which has 17 parameters). Styled with the same tokens as .section-head
+ * so a folded panel reads as part of the existing language rather than a
+ * second UI.
+ * ------------------------------------------------------------------ */
+.param-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin: 14px 0 6px;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: none;
+  color: var(--dim);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.param-group-head:first-child { margin-top: 2px; }
+.param-group-head:hover { color: var(--muted); }
+.param-group-head.open { color: var(--gold); }
+.param-group-chevron {
+  font-size: 13px;
+  letter-spacing: 0;
+  color: var(--dim);
+}
+.param-group-head.open .param-group-chevron { color: var(--gold); }
+.param-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 8px 0 6px;
+}
+
+.signature .ver {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  padding: 0 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* fields that a generator ignores (eclipse has no in/out window) */
+.field.is-disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.field.is-disabled input {
+  cursor: not-allowed;
+}
+
+/* ------------------------------------------------------------------ *
+ * Range sliders
+ *
+ * The native accent-color control draws its track and thumb with system
+ * colours that ignore our tokens, so the track stayed grey in night mode and
+ * the thumb was not theme-aware. Fully custom styling keeps both themes
+ * identical in structure and driven only by tokens.
+ * ------------------------------------------------------------------ */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+  accent-color: var(--ink);
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--hairline);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  transition: transform .15s ease, background .15s ease;
+}
+input[type="range"]:hover::-webkit-slider-thumb { background: var(--ink); border-color: var(--ink); }
+input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.12); }
+input[type="range"]:focus-visible { outline: none; }
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px var(--hairline-soft);
+  border-color: var(--ink);
+}
+/* Firefox */
+input[type="range"]::-moz-range-track { height: 3px; border-radius: 2px; background: var(--hairline); }
+input[type="range"]::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--surface); border: 1px solid var(--hairline);
+}
+
+/* ------------------------------------------------------------------ *
+ * Theme toggle
+ *
+ * A single quiet icon button. It shows the theme you can switch TO: a sun in
+ * night mode, a moon in day mode, which is the convention users expect.
+ * ------------------------------------------------------------------ */
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background .18s ease, color .18s ease;
+  -webkit-app-region: no-drag;
+}
+.icon-btn:hover { background: var(--surface-hover); color: var(--ink); }
+.icon-btn:active { opacity: .7; }
+.icon-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.icon-btn svg { display: block; }
+
+/* show the icon for the theme being offered, not the current one */
+[data-theme="night"] .icon-btn .icon-moon,
+[data-theme="day"] .icon-btn .icon-sun { display: none; }
+[data-theme="night"] .icon-btn .icon-sun,
+[data-theme="day"] .icon-btn .icon-moon { display: block; }
+
+/* no-JS / pre-boot fallback so the button never shows both glyphs */
+.icon-btn .icon-sun { display: block; }
+.icon-btn .icon-moon { display: none; }
+
+/* ------------------------------------------------------------------ *
+ * Time range (in / out)
+ *
+ * Two handles on one track replaced a pair of number inputs: the boundaries
+ * are spatial, so dragging reads faster than typing two numbers and guessing
+ * how they relate. The hidden inputs keep the old contract for readSettings().
+ * ------------------------------------------------------------------ */
+.range-field {
+  margin-top: 14px;
+  /* Match the width of every other inspector row (the selects and inputs run
+     the full content width). The handles are positioned by percentage, so the
+     track needs to be the full width or the control looks cut in half. */
+  width: 100%;
+}
+.range-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.range-readout {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.range-track {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hairline);
+  /* Half a handle of inset on each side, so a handle pinned to either end
+     stops FLUSH with the panel's content edge instead of hanging over it.
+     This matches how the native parameter sliders inset their thumb. */
+  margin: 0 8px;
+}
+/* the untouched remainder of the 0..60 scale: tick marks, not a solid bar */
+.range-rail {
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--hairline) 0 1px,
+    transparent 1px 12.5%
+  );
+  opacity: .6;
+}
+.range-track::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  top: -11px;
+  bottom: -11px;
+}
+.range-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  /* neutral, not accented: the app carries no colour now */
+  background: var(--ink);
+}
+.range-handle {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  cursor: grab;
+  transition: transform .12s ease, background .12s ease, border-color .12s ease;
+}
+.range-handle:hover { border-color: var(--ink-subtle); }
+.range-handle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 4px var(--hairline-soft);
+  border-color: var(--ink);
+}
+.range-handle.dragging {
+  cursor: grabbing;
+  background: var(--ink);
+  border-color: var(--ink);
+  transform: translate(-50%, -50%) scale(1.15);
+}
+.range-scale {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 9px;
+  font-size: 10px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* PNG is the lighter action, so it takes the outline treatment and MP4 keeps
+   the solid fill. Both stay greyscale; the ranking is by weight, not colour. */
+#btn-png.btn.primary {
+  background: transparent;
+  border-color: var(--hairline);
+  color: var(--ink);
+}
+#btn-png.btn.primary:hover {
+  background: var(--surface-hover);
+  border-color: var(--ink-subtle);
+}
+/* MP4 used to be the solid one; both export actions now take the same quiet
+   outline treatment, since no action is meant to shout. */
+#btn-export.btn.primary {
+  background: transparent;
+  border-color: var(--hairline);
+  color: var(--ink);
+}
+#btn-export.btn.primary:hover {
+  background: var(--surface-hover);
+  border-color: var(--ink-subtle);
 }

@@ -8,6 +8,9 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 import { I18N, GEN_I18N, PARAM_I18N } from './i18n.js';
 import { PALETTE_CATEGORIES } from './palettes.js';
 import { growToOutput, capturePreviewSize, getPreviewSize, pinPreview, clearPreviewPin } from './normalize.js';
+import { SurfaceBackend, SURFACE_GENERATORS } from './surface/backend.js';
+import { GradFlowBackend } from './surface/gradflow-backend.js';
+import { PARAM_I18N_EXTRA, SURFACE_GEN_I18N, SURFACE_GROUP_I18N } from './surface/labels.js';
 
 /* ------------------------------------------------------------------ *
  * generators
@@ -113,7 +116,7 @@ const GENERATORS = [
     cls: SwirlingCurvesBg, colors: presetColors('Black', 'Cold & Dark') || PALETTES.pastelglossy,
     params: [
       { name: 'noise', label: 'Noise', min: 0, max: 0.5, step: 0.01, value: 0.1 },
-      { name: 'speed', label: 'Speed', min: 0.1, max: 5, step: 0.01, value: 0.1 },
+      { name: 'speed', label: 'Speed', min: 0.1, max: 5, step: 0.01, value: 1 },
       { name: 'density', label: 'Density', min: 100, max: 2000, step: 100, value: 1500 },
       { name: 'scale', label: 'Scale', min: 0.1, max: 50, step: 0.1, value: 8 }
     ]
@@ -130,7 +133,33 @@ const GENERATORS = [
     id: 'wavy-waves', name: 'Wavy Waves', sub: 'Wave bands',
     cls: WavyWavesBg, colors: presetColors('Blue', 'Shades Of Dark Blue') || PALETTES.pastelglossy, params: []
   }
+].concat(SURFACE_GENERATORS);
+
+/* ---- display order ----
+ * The order people actually reach for. Everything named here is pinned to the
+ * front in exactly this sequence; anything else keeps its natural order after
+ * them, so adding a generator later never disturbs these seven.
+ */
+const GENERATOR_PRIORITY = [
+  'ambient-light',    // 环境光
+  'aesthetic-fluid',  // 唯美流体
+  'big-blob',         // 大色团
+  'blur-dot',         // 模糊圆点
+  'blur-gradient',    // 模糊渐变
+  'gradflow',         // 日食
+  'surface-ring'      // 光环
 ];
+
+(function orderGenerators() {
+  const rank = new Map(GENERATOR_PRIORITY.map((id, i) => [id, i]));
+  const before = GENERATORS.slice();
+  const pinned = GENERATOR_PRIORITY
+    .map((id) => before.find((g) => g.id === id))
+    .filter(Boolean);
+  const rest = before.filter((g) => !rank.has(g.id));
+  GENERATORS.length = 0;
+  GENERATORS.push(...pinned, ...rest);
+})();
 
 
 const SCENE_PRESETS = [
@@ -185,6 +214,37 @@ const SCENE_PRESETS = [
 ];
 
 const PREVIEW_FPS = 60;
+/* Loop period of the surface generator, in seconds. The shader advances one
+   full cycle over this span, so every render path must use the same value:
+   the preview clock, the still export and the video export. Deriving it from
+   the export in/out points would desynchronise preview from output. */
+const SURFACE_LOOP_SECONDS = 6;
+/* GradFlow (eclipse) loop period.
+ *
+ * FRAMED AS A FORMULA, because the speed control is derived from it:
+ *
+ *     motion = turns / period       (turns per second)
+ *
+ * `turns` must be a whole number >= 1 or the loop reopens, so it can never go
+ * below 1 and cannot make the animation slower by itself. Slowing down is only
+ * possible by LENGTHENING the period. That is why `speed` now chooses the
+ * period instead of the turn count: one turn always, and a longer cycle when
+ * the slider asks for slower motion.
+ *
+ * Default period is 40 s (0.025 turns/sec) — the calm rotation the reference
+ * called for, and still well inside the 60 s export ceiling.
+ */
+const GRADFLOW_LOOP_SECONDS = 40;
+
+/** Period for a given speed value: slower speed -> longer cycle. */
+function gradflowPeriodForSpeed(speed) {
+  const sv = Number.isFinite(speed) ? speed : 0.5;
+  /* 0.1 -> 40 s (slowest) ... 2.0 -> 10 s (fastest), clamped to sane bounds */
+  /* 20 / speed, clamped to 10..45 s. The slider starts at 0.5 (40 s), which is
+     one slow rotation per cycle; pushing it right shortens the cycle. */
+  const p = 20 / Math.max(0.1, Math.min(2.0, sv));
+  return Math.round(Math.max(10, Math.min(45, p)));
+}
 const MAX_SECONDS = 60;
 const MAX_PIXELS = 3840 * 2160;
 
@@ -204,10 +264,16 @@ const state = {
   customPalettes: [],
   customScenes: [],
   lightnessOffset: 0,
-  saturationOffset: 0
+  saturationOffset: 0,
+  /* which inspector groups the user has expanded; per generator id */
+  groupOpen: {}
 };
 
 let previewBg = null;
+/* Non-null only when the current generator renders through the surface
+   backend instead of color4bg. Exactly one of previewBg / previewBackend is
+   live at any time; `renderAnyFrame` below is the single entry point. */
+let previewBackend = null;
 let previewRaf = null;
 let lastNow = 0;
 let acc = 0;
@@ -285,15 +351,23 @@ function t(key, params = {}) {
 }
 
 function genName(g) {
-  return state.lang === 'zh' ? (GEN_I18N[g.id]?.name || g.name) : g.name;
+  if (state.lang !== 'zh') return g.name;
+  return GEN_I18N[g.id]?.name || SURFACE_GEN_I18N[g.id]?.name || g.name;
 }
 
 function genSub(g) {
-  return state.lang === 'zh' ? (GEN_I18N[g.id]?.sub || g.sub) : g.sub;
+  if (state.lang !== 'zh') return g.sub;
+  return GEN_I18N[g.id]?.sub || SURFACE_GEN_I18N[g.id]?.sub || g.sub;
 }
 
 function paramLabel(p) {
-  return state.lang === 'zh' ? (PARAM_I18N[p.label] || p.label) : p.label;
+  if (state.lang !== 'zh') return p.label;
+  return PARAM_I18N[p.label] || PARAM_I18N_EXTRA[p.label] || p.label;
+}
+
+function groupLabel(label) {
+  if (state.lang !== 'zh') return label;
+  return SURFACE_GROUP_I18N[label] || label;
 }
 
 let lastStatus = { key: 'ready', params: {}, kind: '' };
@@ -338,19 +412,142 @@ function renderBgFrame(bg, frame) {
   bg.frame = frame;
   if (typeof bg._animate === 'function') bg._animate();
 
-  bg.gl.clearColor(0, 0, 0, 1);
-  bg.renderer.render({ scene: bg.scene, camera: bg.camera });
+  /* ---- order matters ----
+     Render-target generators (ambient light, abstract shapes, ...) draw their
+     content into `bg.rtt` and then sample that texture in the main pass. The
+     main pass must therefore run AFTER the RTT is filled.
 
+     It used to run first, so the main pass sampled the PREVIOUS frame's
+     texture. On the very first render that texture is empty, which is why
+     frame 0 of those generators came out black no matter what frame index was
+     requested — the exported clip then opened on a black frame and appeared
+     to flicker at the loop point. */
   if (bg.isRenderTarget && bg.rttPlane && bg.rttCamera) {
     bg.gl.clearColor(0, 0, 0, 1);
     bg.renderer.render({ scene: bg.rttPlane, camera: bg.rttCamera, target: bg.rtt });
   }
+
+  bg.gl.clearColor(0, 0, 0, 1);
+  bg.renderer.render({ scene: bg.scene, camera: bg.camera });
+
   bg.gl.finish();
+}
+
+/* ------------------------------------------------------------------ *
+ * render adapters
+ *
+ * Two render paths now exist:
+ *   - color4bg generators: OGL scene graph, driven frame-by-frame through
+ *     renderBgFrame()
+ *   - surface generators: plain WebGL2 with its own HDR chain, driven by a
+ *     time in seconds
+ *
+ * Everything else in the editor stays unaware of the difference: it calls
+ * these three helpers instead of touching `bg` directly.
+ * ------------------------------------------------------------------ */
+
+/** Draw one frame for whichever backend is live. */
+function renderAnyFrame(target, frame) {
+  if (target && target.backend) {
+    target.backend.renderFromFrame(frame);
+    return;
+  }
+  if (target) renderBgFrame(target, frame);
+}
+
+/** The canvas a screenshot / video frame should be read from. */
+function sourceCanvasOf(target) {
+  if (!target) return null;
+  if (target.backend) return target.backend.captureCanvas();
+  return target.gl ? target.gl.canvas : null;
+}
+
+/** Apply the current palette to whichever backend is live. */
+function setColorsOn(target, colors) {
+  if (!target) return;
+  if (target.backend) { target.backend.setColors(colors); return; }
+  try { target.colors(colors.slice()); } catch (_) {}
 }
 
 /* ------------------------------------------------------------------ *
  * preview
  * ------------------------------------------------------------------ */
+
+/**
+ * Mount the surface backend inside the preview box.
+ *
+ * The surface bakes the frame composition into its render surface, exactly
+ * like the pixel-based color4bg generators do. So the surface is sized from
+ * the preview box once, at build time, and only re-derived when the aspect
+ * preset changes. Window resizes are absorbed by CSS, never by re-rendering
+ * at a new size.
+ */
+
+/* ------------------------------------------------------------------ *
+ * backend factory
+ *
+ * Three render paths now share one editor: color4bg's OGL scene graph,
+ * the surface sheet / ring, and GradFlow's 20 gradient types. Everything
+ * below the editor goes through backend-neutral calls, so the only place
+ * that needs to know the difference is here.
+ * ------------------------------------------------------------------ */
+function isBackendGen(gen) {
+  return gen && (gen.backend === 'surface' || gen.backend === 'gradflow');
+}
+
+function createBackendFor(gen, container) {
+  if (gen.backend === 'gradflow') {
+    return new GradFlowBackend({ container });
+  }
+  return new SurfaceBackend({ container, mode: gen.surfaceMode || 'surface' });
+}
+
+function makeSurfacePreview(gen) {
+  const backend = createBackendFor(gen, els.stage);
+  backend.mount();
+
+  const box = els.frame;
+  const size = backend.fitToBox(box);
+  if (!size) {
+    // the preview box has not been laid out yet; retry once it has
+    requestAnimationFrame(() => {
+      if (previewBackend !== backend) return;
+      const retry = backend.fitToBox(els.frame);
+      if (retry) backend.render(state.previewFrame / PREVIEW_FPS);
+    });
+  }
+
+  /* GradFlow presets carry their own palettes; let the backend publish them
+     back so the colour chips always describe the picture on screen. */
+  if (typeof backend.onColorsChanged === 'function' || gen.backend === 'gradflow') {
+    backend.onColorsChanged = (colors) => {
+      if (!colors || !colors.length) return;
+      const six = colors.slice();
+      while (six.length < 6) six.push(six[six.length - 1]);
+      state.colors = six.slice(0, 6);
+      state.colorBases = state.colors.slice();
+      renderColors();
+    };
+  }
+
+  backend.setColors(state.colors.slice(), true);
+  const values = {};
+  for (const p of gen.params) values[p.name] = state.params[p.name];
+  backend.setParams(values);
+  backend.setDuration(gen.backend === 'gradflow' ? loopPeriodOf(gen) : SURFACE_LOOP_SECONDS);
+
+  previewBackend = backend;
+  state.previewFrame = 0;
+  els.scrub.value = '0';
+
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (previewBackend !== backend) return;
+    backend.render(0);
+    updateTimeUI();
+  }));
+
+  if (!new URLSearchParams(location.search).has('live')) startPreviewLoop();
+}
 
 function makePreviewBg() {
   if (previewBg) {
@@ -358,9 +555,22 @@ function makePreviewBg() {
     try { previewBg.destroy(); } catch (_) {}
     previewBg = null;
   }
+  if (previewBackend) {
+    try { previewBackend.destroy(); } catch (_) {}
+    previewBackend = null;
+  }
   els.stage.innerHTML = '';
 
   const gen = currentGen();
+
+  /* surface generators have no ColorBg class: they render through their own
+     backend, and the rest of the editor talks to them through the same few
+     helpers the color4bg path uses. */
+  if (isBackendGen(gen)) {
+    makeSurfacePreview(gen);
+    return;
+  }
+
   const bg = new gen.cls({
     dom: 'stage',
     colors: state.colors.slice(),
@@ -387,7 +597,7 @@ function makePreviewBg() {
   // let the queued RAF from the constructor settle
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (!previewBg) return;
-    renderBgFrame(previewBg, 0);
+    renderAnyFrame(previewBg, 0);
     updateTimeUI();
   }));
 
@@ -401,7 +611,7 @@ function startPreviewLoop() {
 
   const tick = (now) => {
     previewRaf = requestAnimationFrame(tick);
-    if (!previewBg || !state.playing || state.exporting) {
+    if ((!previewBg && !previewBackend) || !state.playing || state.exporting) {
       lastNow = now;
       return;
     }
@@ -413,8 +623,16 @@ function startPreviewLoop() {
     acc -= steps * step;
 
     for (let i = 0; i < steps; i++) {
-      renderBgFrame(previewBg, state.previewFrame);
+      renderAnyFrame(previewBg || previewBackend, state.previewFrame);
       state.previewFrame++;
+    }
+    /* Surface clips are a fixed loop: keep the playhead inside one cycle so the
+       scrubber, the time readout and a paused export all describe the same
+       moment instead of drifting into thousands of frames. */
+    if (previewBackend) {
+      const secs = previewBackend.kind === 'gradflow' ? loopPeriodOf() : SURFACE_LOOP_SECONDS;
+      const loopFrames = Math.round(secs * PREVIEW_FPS);
+      if (state.previewFrame >= loopFrames) state.previewFrame %= loopFrames;
     }
     updateTimeUI();
   };
@@ -437,8 +655,13 @@ function renderGeneratorList() {
   for (const g of GENERATORS) {
     const btn = document.createElement('button');
     btn.className = 'gen-item' + (g.id === state.generator ? ' active' : '');
+    /* A real frame beats a colour swatch: a solid chip told you nothing about
+       what the generator does. Each image is a mid-clip frame (never frame 0,
+       which is black for several generators), stored under ./thumbs/<id>.jpg */
     btn.innerHTML = `
-      <span class="gen-thumb" style="background:${g.colors[2]};"></span>
+      <span class="gen-thumb" style="background:${g.colors[2]};">
+        <img src="./thumbs/${g.id}.jpg" alt="" loading="lazy" draggable="false" />
+      </span>
       <span class="gen-meta"><span class="gen-name">${genName(g)}</span><br><span class="gen-sub">${genSub(g)}</span></span>
     `;
     btn.addEventListener('click', () => setGenerator(g.id));
@@ -534,7 +757,7 @@ function setColorOffsets(lightness, saturation) {
   if (els.lightVal) els.lightVal.textContent = signedInt(state.lightnessOffset);
   if (els.satVal) els.satVal.textContent = signedInt(state.saturationOffset);
   renderColors();
-  if (previewBg) previewBg.colors(state.colors.slice());
+  setColorsOn(previewBg || previewBackend, state.colors);
 }
 
 function signedInt(n) {
@@ -561,13 +784,14 @@ function renderColors() {
     const input = document.createElement('input');
     input.type = 'color';
     input.value = color;
+    input.addEventListener('pointerdown', () => pushHistory());
     input.addEventListener('input', () => {
       if (!state.colorBases.length) state.colorBases = state.colors.slice();
       state.colorBases[i] = input.value;
       state.colors = applyColorOffsets(state.colorBases.slice());
       chip.style.background = state.colors[i];
-      if (previewBg) previewBg.colors(state.colors.slice());
-      onColorCommitted();
+      setColorsOn(previewBg || previewBackend, state.colors);
+      updateSummary();
     });
     chip.appendChild(input);
     els.colorRow.appendChild(chip);
@@ -577,10 +801,42 @@ function renderColors() {
 function renderParams() {
   els.params.innerHTML = '';
   const gen = currentGen();
-  for (const p of gen.params) {
+
+  // Generators may declare `groups` to fold long parameter lists. Every
+  // color4bg generator has 1-9 params and no groups, so this renders exactly
+  // as before for them; only the surface uses it.
+  const groups = gen.groups || null;
+  const openState = state.groupOpen;
+
+  const makeParam = (p, host) => {
     const wrap = document.createElement('div');
     wrap.className = 'param';
     const id = 'param-' + p.name.replace(/\s+/g, '-');
+
+    /* a param may be a select instead of a slider */
+    if (p.kind === 'select') {
+      wrap.innerHTML = `
+        <label for="${id}">${paramLabel(p)}</label>
+        <select id="${id}"></select>
+      `;
+      const sel = wrap.querySelector('select');
+      for (const opt of p.options) {
+        const o = document.createElement('option');
+        o.value = String(opt.value);
+        o.textContent = opt.label;
+        sel.appendChild(o);
+      }
+      sel.value = String(state.params[p.name]);
+      sel.addEventListener('change', () => {
+        pushHistory();
+        state.params[p.name] = Number(sel.value);
+        if (previewBackend) previewBackend.setParam(p.name, Number(sel.value));
+        updateSummary();
+      });
+      host.appendChild(wrap);
+      return;
+    }
+
     wrap.innerHTML = `
       <label for="${id}">${paramLabel(p)}</label>
       <output>${formatParam(state.params[p.name], p.step)}</output>
@@ -588,15 +844,57 @@ function renderParams() {
     `;
     const input = wrap.querySelector('input');
     const out = wrap.querySelector('output');
+    /* One undo entry per drag, captured BEFORE the value moves. Without this
+       the inspector sliders were invisible to undo/redo. */
+    input.addEventListener('pointerdown', () => pushHistory());
+    input.addEventListener('keydown', (e) => {
+      if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') pushHistory();
+    });
     input.addEventListener('input', () => {
       const v = Number(input.value);
       state.params[p.name] = v;
       out.textContent = formatParam(v, p.step);
-      if (previewBg) {
+      if (previewBackend) {
+        previewBackend.setParam(p.name, v);
+      } else if (previewBg) {
         try { previewBg.update(p.name, v); } catch (_) {}
       }
+      updateSummary();
     });
-    els.params.appendChild(wrap);
+    host.appendChild(wrap);
+  };
+
+  if (!groups) {
+    for (const p of gen.params) makeParam(p, els.params);
+    return;
+  }
+
+  for (const group of groups) {
+    const items = gen.params.filter((p) => p.group === group.id);
+    if (!items.length) continue;
+
+    const isOpen = openState[group.id] !== undefined ? openState[group.id] : group.open;
+
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'param-group-head' + (isOpen ? ' open' : '');
+    head.innerHTML = `<span>${groupLabel(group.label)}</span><span class="param-group-chevron">${isOpen ? '−' : '+'}</span>`;
+
+    const body = document.createElement('div');
+    body.className = 'param-group-body';
+    body.style.display = isOpen ? '' : 'none';
+    for (const p of items) makeParam(p, body);
+
+    head.addEventListener('click', () => {
+      const next = body.style.display === 'none';
+      body.style.display = next ? '' : 'none';
+      openState[group.id] = next;
+      head.classList.toggle('open', next);
+      head.querySelector('.param-group-chevron').textContent = next ? '−' : '+';
+    });
+
+    els.params.appendChild(head);
+    els.params.appendChild(body);
   }
 }
 
@@ -614,11 +912,27 @@ function setGenerator(id) {
   state.params = {};
   for (const p of gen.params) state.params[p.name] = p.value;
   state.previewFrame = 0;
+  syncScrubRange(gen);
   renderGeneratorList();
   renderColors();
   renderParams();
   applyAspect();
+  /* switching generator changes whether the in/out window applies */
+  syncWindowFields(gen);
+  updateSummary();
   makePreviewBg();
+}
+
+/** Scrub length follows the generator's natural cycle. */
+function syncScrubRange(gen) {
+  const g = gen || currentGen();
+  const frames = g.backend === 'surface'
+    ? Math.round(SURFACE_LOOP_SECONDS * PREVIEW_FPS)
+    : g.backend === 'gradflow'
+      ? Math.round(loopPeriodOf(g) * PREVIEW_FPS)
+      : MAX_SECONDS * PREVIEW_FPS;
+  els.scrub.max = String(frames);
+  els.scrub.value = '0';
 }
 
 /* ------------------------------------------------------------------ *
@@ -643,8 +957,102 @@ function readSettings() {
   return { width, height, fps, bitrate, inPoint, outPoint, duration, loopMode, fade };
 }
 
+/**
+ * The loop period of a generator, in seconds, or 0 for the color4bg family.
+ *
+ * Those generators are driven by an accumulating frame counter and have no
+ * inherent period, which is why the app has always offered a crossfade to
+ * fake one. The surface and GradFlow renderers DO have an exact period, so
+ * their clips can be cut on the beat and loop with no blending at all.
+ */
+function loopPeriodOf(gen) {
+  const g = gen || currentGen();
+  if (g.backend === 'surface') return SURFACE_LOOP_SECONDS;
+  if (g.backend === 'gradflow') {
+    /* the cycle length IS the speed control; see gradflowPeriodForSpeed */
+    const sp = state.params && state.params.speed;
+    return gradflowPeriodForSpeed(sp);
+  }
+  return 0;
+}
+
+/** True when the generator's first and last frames are the same picture. */
+function hasExactLoop(gen) {
+  const g = gen || currentGen();
+  return !!g.exactLoop || g.backend === 'surface';
+}
+
+/**
+ * Settings for the actual export, with the timeline snapped to whole loops.
+ *
+ * Cutting an 8-second cycle at 10 seconds guarantees a visible seam, because
+ * frame 300 is half a cycle past frame 0. Rounding the duration down (or up)
+ * to a whole number of periods makes the last frame flow straight back into
+ * the first, and starting the render at the period's own origin means frame 0
+ * really is the start of the cycle.
+ */
+function planLoopExport(s, period) {
+  if (!period) return s;
+
+  /* ---- respect the user's window ----
+     The export used to force inPoint to 0 and recompute duration, which made
+     the in/out fields do nothing at all. The window the user typed is now
+     kept, and only its LENGTH is snapped to whole cycles so the join stays
+     seamless. The in-point is then aligned to the cycle grid so frame 0 of
+     the file is the start of a cycle rather than an arbitrary phase. */
+  const fps = s.fps;
+  const gen = currentGen();
+
+  /* A fixed-window generator always renders exactly one cycle; its in/out
+     fields are disabled, so ignore whatever they hold. */
+  const cycles = gen.fixedWindow
+    ? 1
+    : Math.max(1, Math.round(s.duration / period));
+  const frames = Math.max(1, Math.round(cycles * period * fps));
+  const duration = frames / fps;
+
+  /* snap the in-point onto the cycle grid (it may be any multiple of the
+     period, so different clips can start at genuinely different phases) */
+  const inPoint = gen.fixedWindow
+    ? 0
+    : Math.max(0, Math.round(s.inPoint / period) * period);
+
+  return Object.assign({}, s, {
+    looped: true,
+    period,
+    cycles,
+    backendKind: currentGen().backend,
+    exactLoop: hasExactLoop(),
+    inPoint,
+    duration,
+    totalFrames: frames
+  });
+}
+
 function even(n) {
   return n % 2 === 0 ? n : n - 1;
+}
+
+
+/**
+ * Generators that always export exactly one cycle (eclipse) have no use for an
+ * in/out window: the cycle IS the clip. Disable the two fields rather than
+ * leaving controls that silently do nothing.
+ */
+function syncWindowFields(gen) {
+  const fixed = !!(gen || currentGen()).fixedWindow;
+  for (const el of [els.inPoint, els.outPoint]) {
+    if (!el) continue;
+    el.disabled = fixed;
+    el.title = fixed ? '此生成器固定导出一个完整循环' : '';
+  }
+  /* the visible control is the slider now, so that is what must dim */
+  const field = document.querySelector('.range-field');
+  if (field) {
+    field.classList.toggle('is-disabled', fixed);
+    field.title = fixed ? '此生成器固定导出一个完整循环' : '';
+  }
+  if (typeof window.__paintRange === 'function') window.__paintRange();
 }
 
 function applyAspect() {
@@ -654,20 +1062,41 @@ function applyAspect() {
 }
 
 function updateSummary() {
-  const s = readSettings();
-  const outSeconds = s.loopMode === 'pingpong' ? s.duration * 2 : s.duration;
+  syncWindowFields();
+  let s = readSettings();
+  const period = loopPeriodOf();
+
+  /* For periodic generators the summary must describe what will actually be
+     written: a whole number of cycles, not the raw in/out window. Otherwise
+     the panel promises 10s while the file comes out 8s, which is exactly the
+     confusion that made the clips look like they did not loop. */
+  if (period > 0) s = planLoopExport(s, period);
+
+  const pingpong = !s.looped && s.loopMode === 'pingpong';
+  const outSeconds = pingpong ? s.duration * 2 : s.duration;
   const frames = Math.round(s.duration * s.fps);
-  const outFrames = s.loopMode === 'pingpong' ? frames * 2 - 1 : frames;
+  const outFrames = pingpong ? frames * 2 - 1 : frames;
   const mb = (s.bitrate * outSeconds) / 8;
-  const loopKey = s.loopMode === 'crossfade' ? 'loopCrossfade' : s.loopMode === 'pingpong' ? 'loopPingpong' : 'loopCut';
-  let loopLine = t('summaryLoop', { loop: t(loopKey) });
-  if (s.loopMode === 'crossfade') loopLine += t('summaryFade', { fade: s.fade.toFixed(1) });
+
+  let loopLine;
+  if (s.looped) {
+    loopLine = `${s.cycles} × ${s.period}s 循环 · 精确无缝`;
+  } else {
+    const loopKey = s.loopMode === 'crossfade' ? 'loopCrossfade'
+      : s.loopMode === 'pingpong' ? 'loopPingpong' : 'loopCut';
+    loopLine = t('summaryLoop', { loop: t(loopKey) });
+    if (s.loopMode === 'crossfade') loopLine += t('summaryFade', { fade: s.fade.toFixed(1) });
+  }
+
   els.summary.innerHTML = [
     t('summaryOutput', { seconds: outSeconds.toFixed(2), frames: outFrames }),
     loopLine,
     t('summarySize', { mb: mb.toFixed(1), bitrate: s.bitrate })
   ].join('<br>');
-  els.fadeRow.style.display = s.loopMode === 'crossfade' ? 'grid' : 'none';
+
+  /* loop-mode controls are meaningless on the periodic path */
+  els.fadeRow.style.display = (!s.looped && s.loopMode === 'crossfade') ? 'grid' : 'none';
+  if (els.loop) els.loop.disabled = s.looped;
 }
 
 function applyPreset() {
@@ -703,9 +1132,11 @@ function applyPreviewTransform() {
   canvas.style.transform = `rotate(${state.transform.rotation}deg) scale(${factor})`;
 }
 
-function setTransform(rotation) {
+function setTransform(rotation, scale) {
   state.transform.rotation = ((Number(rotation) || 0) % 360 + 360) % 360;
-  state.transform.scale = 1;
+  /* keep an explicit scale when restoring from history; default to 1 for a
+     fresh transform so the button-driven reset still behaves */
+  state.transform.scale = (scale === undefined || scale === null) ? 1 : Number(scale);
   els.rot.value = String(state.transform.rotation);
   els.rotOut.textContent = `${state.transform.rotation}°`;
   applyPreviewTransform();
@@ -730,6 +1161,10 @@ function makeTransformCanvas(source, width, height, rotation, scale, reuse) {
 
 
 function previewPixelSize() {
+  const surfaceCanvas = previewBackend && previewBackend.captureCanvas();
+  if (surfaceCanvas && surfaceCanvas.width > 0) {
+    return { width: surfaceCanvas.width, height: surfaceCanvas.height };
+  }
   const live = previewBg && previewBg.gl && previewBg.gl.canvas;
   if (live && live.width > 0) return { width: live.width, height: live.height };
   return getPreviewSize() || { width: 1080, height: 608 };
@@ -775,12 +1210,21 @@ function createBgPreserved(Cls, params) {
 
 async function exportMP4(options = {}) {
   if (state.exporting) throw new Error('An export is already running.');
-  const s = readSettings();
+  let s = readSettings();
+
+  /* Surface / GradFlow clips are periodic, so snap the timeline to whole
+     cycles. Everything downstream then renders from period time 0, which is
+     what makes the last frame flow back into the first with no blending. */
+  const period = loopPeriodOf();
+  if (period > 0) s = planLoopExport(s, period);
+
   const width = even(s.width);
   const height = even(s.height);
   if (width < 64 || height < 64) throw new Error('Width and height must be at least 64.');
   if (width * height > MAX_PIXELS) throw new Error('Resolution exceeds the 3840 × 2160 pixel budget.');
-  if (s.duration <= 0 || s.duration > MAX_SECONDS) throw new Error('Duration must be between 1 and 60 seconds.');
+  if (!s.looped && (s.duration <= 0 || s.duration > MAX_SECONDS)) {
+    throw new Error('Duration must be between 1 and 60 seconds.');
+  }
 
   state.exporting = true;
   els.exportBtn.disabled = true;
@@ -797,6 +1241,7 @@ async function exportMP4(options = {}) {
   document.body.appendChild(stage);
 
   let bg = null;
+  let exportBackend = null;
   let encoder = null;
   let muxer = null;
   const tail = [];
@@ -809,25 +1254,42 @@ async function exportMP4(options = {}) {
     tail.length = 0;
     if (encoder && encoder.state !== 'closed') { try { encoder.close(); } catch (_) {} }
     if (bg) { try { bg.destroy(); } catch (_) {} }
+    if (exportBackend) { try { exportBackend.destroy(); } catch (_) {} }
     stage.remove();
     state.exporting = false;
     els.exportBtn.disabled = false;
   };
 
   try {
-    bg = createBgPreserved(gen.cls, {
-      dom: 'export-stage',
-      colors: state.colors.slice(),
-      seed: state.seed,
-      loop: true
-    });
-    stopLibraryLoop(bg);
-    bg.loop = true;
-    for (const p of gen.params) {
-      try { bg.update(p.name, state.params[p.name]); } catch (_) {}
+    if (isBackendGen(gen)) {
+      /* The surface shader is resolution independent: framing comes from the
+         uniforms, not from the pixel size. Building it directly at the output
+         size therefore reproduces the preview picture at higher resolution,
+         with no need for growToOutput's scene-graph rescaling. */
+      exportBackend = createBackendFor(gen, stage);
+      exportBackend.mount();
+      exportBackend.setSurface(width, height);
+      exportBackend.setColors(state.colors.slice());
+      const values = {};
+      for (const p of gen.params) values[p.name] = state.params[p.name];
+      exportBackend.setParams(values);
+      exportBackend.setDuration(gen.backend === 'gradflow' ? loopPeriodOf(gen) : SURFACE_LOOP_SECONDS);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    } else {
+      bg = createBgPreserved(gen.cls, {
+        dom: 'export-stage',
+        colors: state.colors.slice(),
+        seed: state.seed,
+        loop: true
+      });
+      stopLibraryLoop(bg);
+      bg.loop = true;
+      for (const p of gen.params) {
+        try { bg.update(p.name, state.params[p.name]); } catch (_) {}
+      }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      growToOutput(bg, width, height);
     }
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    growToOutput(bg, width, height);
 
     const bitrate = s.bitrate;
     const codec = await pickCodec(width, height, s.fps, bitrate);
@@ -850,17 +1312,58 @@ async function exportMP4(options = {}) {
       avc: { format: 'avc' }
     });
 
-    const totalFrames = Math.max(1, Math.round(s.duration * s.fps));
-    const fadeFrames = s.loopMode === 'crossfade'
-      ? Math.max(1, Math.min(totalFrames - 1, Math.round(s.fade * s.fps)))
-      : 0;
+    /* Render one export frame on whichever path is live, and hand back the
+     canvas the encoder should read. */
+  const renderExportFrame = (frameIndex, freeRun) => {
+    if (exportBackend) {
+      /* Periodic backends own their own time axis: wrap the requested frame
+         into one period so export frame 0 is the cycle's origin, not whatever
+         absolute time the timeline asked for. This is what removes the seam. */
+      /* An exact-loop backend maps the requested time onto its own period, so
+         frame N is by construction frame 0. No wrapping is applied here: the
+         backend already guarantees it, and wrapping would break the free-run
+         frames the crossfade path needs for the non-periodic generators. */
+      exportBackend.freeRun = !!freeRun;
+      exportBackend.renderFromFrame(frameIndex, s.fps);
+      exportBackend.freeRun = false;
+      return exportBackend.captureCanvas();
+    }
+    renderBgFrame(bg, frameIndex);
+    return bg.gl.canvas;
+  };
+
+  const totalFrames = s.totalFrames
+    ? s.totalFrames
+    : Math.max(1, Math.round(s.duration * s.fps));
+
+  /* ---- how the loop is closed ----
+     Different generators need different guarantees:
+
+       surface (satin / ring)  genuinely periodic; frame N IS frame 0, so a
+                              hard cut is already seamless and blending would
+                              only soften it for no reason.
+       gradflow                 NOT periodic. Each of its 20 types advances by
+                              its own non-integer multiple per clip (sin(t*0.9),
+                              cos(t*0.7), ...), so no integer number of turns
+                              closes the loop for all of them. It needs the
+                              crossfade.
+       color4bg                 frame-counter driven, no period at all; also
+                              needs the crossfade.
+
+     The fade is built from pre-rolled tail frames, so it is exact for any
+     content, period or not.
+   */
+  const periodic = s.looped && s.exactLoop;
+  const fadeFrames = (!periodic && s.loopMode === 'crossfade')
+    ? Math.max(1, Math.min(totalFrames - 1, Math.round(s.fade * s.fps)))
+    : 0;
 
     // Pre-render the tail used by the crossfade. The first output frame
     // becomes the tail's first frame, so output[last] -> output[0] is seamless.
     for (let k = 0; k < fadeFrames; k++) {
       const animTime = s.inPoint + s.duration + k / s.fps;
-      renderBgFrame(bg, Math.round(animTime * PREVIEW_FPS));
-      const tailSource = makeTransformCanvas(bg.gl.canvas, width, height, rotation, zoom, transformCanvas);
+      const tailCanvas = renderExportFrame(Math.round(animTime * PREVIEW_FPS), true);
+      const tailSource = makeTransformCanvas(tailCanvas, width, height, rotation, zoom, transformCanvas);
       tail.push(await createImageBitmap(tailSource));
       setProgress(0, totalFrames, 'prerenderTail');
     }
@@ -870,21 +1373,45 @@ async function exportMP4(options = {}) {
     blend.height = height;
     const blendCtx = blend.getContext('2d', { alpha: false });
 
-    const outputFrames = s.loopMode === 'pingpong' ? totalFrames * 2 - 1 : totalFrames;
+    const pingpong = !s.looped && s.loopMode === 'pingpong';
+    const outputFrames = pingpong ? totalFrames * 2 - 1 : totalFrames;
 
     for (let i = 0; i < outputFrames; i++) {
-      const srcIndex = s.loopMode === 'pingpong'
+      const srcIndex = pingpong
         ? (i < totalFrames ? i : totalFrames * 2 - 2 - i)
         : i;
       const t = srcIndex / s.fps;
-      renderBgFrame(bg, Math.round((s.inPoint + t) * PREVIEW_FPS));
+      const frameCanvas = renderExportFrame(Math.round((s.inPoint + t) * PREVIEW_FPS));
 
-      let source = makeTransformCanvas(bg.gl.canvas, width, height, rotation, zoom, transformCanvas);
+      let source = makeTransformCanvas(frameCanvas, width, height, rotation, zoom, transformCanvas);
+
+      /* ---- fade the TAIL into the head, not the head into the tail ----
+         The old version blended the first `fadeFrames` frames with the
+         pre-rolled tail, which meant output frame 0 was actually the frame at
+         t = duration — so the clip opened on the same picture it ended on and
+         the loop looked like a stutter.
+
+         Blending the LAST frames against the pre-rolled tail fixes that:
+         frame 0 stays the true start, and the clip's final frames ease into
+         the content that follows the end, which by construction is where the
+         clip restarts. Tail frame k is content at t = duration + k/fps, so
+         tail[fadeFrames-1] is the neighbour of the restart point. */
+      /* ---- close the loop with a head crossfade ----
+         Frame 0 is replaced by the pre-rolled continuation T(0) — content at
+         t = duration — and the fade dissolves T back into the clip across the
+         first F frames. Because T(0) sits immediately after the clip's last
+         frame C(N-1) on the time axis, O(N-1) -> O(0) is a normal frame step,
+         not a jump. That is what makes the file loop.
+
+         The dissolve at the head is the price of looping footage that has no
+         period of its own (GradFlow's 20 types each advance by a different
+         non-integer multiple). It is the same trade the color4bg generators
+         have always made. */
       if (fadeFrames > 0 && i < fadeFrames) {
         blendCtx.globalAlpha = 1;
         blendCtx.drawImage(tail[i], 0, 0, width, height);
         blendCtx.globalAlpha = i / fadeFrames;
-        blendCtx.drawImage(bg.gl.canvas, 0, 0, width, height);
+        blendCtx.drawImage(frameCanvas, 0, 0, width, height);
         blendCtx.globalAlpha = 1;
         source = blend;
       }
@@ -939,33 +1466,102 @@ async function exportMP4(options = {}) {
 }
 
 async function exportPng() {
+  /* Freeze the frame the user is looking at *now*. Reading previewFrame later,
+     after the awaits below, would pick up whatever the preview clock has
+     advanced to (PNG export while playing used to drift ~10 frames, and the
+     very first frame was what often landed in the file). */
+  const exportFrame = state.previewFrame;
+
   const s = readSettings();
   const width = even(s.width);
   const height = even(s.height);
   const reference = previewPixelSize();
+  /* Use the preview's EXACT pixel size, not a value re-derived from the
+     output aspect ratio. Generators such as BlurDotBg and CurveGradientBg
+     build their camera from canvasW/2 and pick a layout branch from
+     canvasW/canvasH, so a stage even slightly off from the preview renders a
+     different composition. */
+  /* Keep the preview's fractional height: grid generators compute their cell
+     counts from canvasH, and rounding 150.75 to 151 changes the mosaic. */
+  const liveH = previewBg && previewBg.canvasH ? previewBg.canvasH : reference.height;
   const buildWidth = Math.max(2, Math.round(reference.width));
-  const buildHeight = Math.max(2, Math.round((buildWidth * height) / width));
+  const buildHeight = Math.max(2, liveH);
   const stage = document.createElement('div');
   stage.id = 'png-stage';
   stage.style.cssText = `position:fixed;left:-20000px;top:0;width:${buildWidth}px;height:${buildHeight}px;`;
   document.body.appendChild(stage);
   let bg = null;
+  let pngBackend = null;
   try {
-    bg = createBgPreserved(currentGen().cls, {
-      dom: 'png-stage',
-      colors: state.colors.slice(),
-      seed: state.seed,
-      loop: true
-    });
-    stopLibraryLoop(bg);
-    bg.loop = true;
-    for (const p of currentGen().params) {
-      try { bg.update(p.name, state.params[p.name]); } catch (_) {}
+    const gen = currentGen();
+    let pngCanvas = null;
+
+    if (isBackendGen(gen)) {
+      pngBackend = createBackendFor(gen, stage);
+      pngBackend.mount();
+      pngBackend.setSurface(width, height);
+      pngBackend.setColors(state.colors.slice());
+      const values = {};
+      for (const p of gen.params) values[p.name] = state.params[p.name];
+      pngBackend.setParams(values);
+      pngBackend.setDuration(gen.backend === 'gradflow' ? loopPeriodOf(gen) : SURFACE_LOOP_SECONDS);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      pngBackend.renderFromFrame(exportFrame, PREVIEW_FPS);
+      pngCanvas = pngBackend.captureCanvas();
+    } else {
+      bg = createBgPreserved(gen.cls, {
+        dom: 'png-stage',
+        colors: state.colors.slice(),
+        seed: state.seed,
+        loop: true
+      });
+      stopLibraryLoop(bg);
+      bg.loop = true;
+      for (const p of gen.params) {
+        try { bg.update(p.name, state.params[p.name]); } catch (_) {}
+      }
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+      /* ---- render at the PREVIEW size, then upscale the bitmap ----
+         Several generators derive geometry from canvasW in _size():
+             BigBlobBg._size(): this.radius = this.canvasW / 4
+         Radius is baked into every blob anchor the moment the seed is
+         applied, so growing the canvas before rendering draws a completely
+         different picture — that is why exports of those generators did not
+         match the paused frame.
+
+         Rendering at exactly the preview canvas size keeps radius, RTT and
+         every uniform identical to what the user approved; only the final
+         bitmap is scaled up. */
+      /* ---- match the preview surface exactly ----
+         The preview instance reports canvasH = 150.75 while its GL canvas is
+         150 px tall. Grid-derived generators (TrianglesMosaicBg) pick their
+         density from canvasW/canvasH, so a 1 px difference redraws a
+         different mosaic. Copy the preview's exact canvasW/canvasH onto the
+         export instance before rendering so every derived value matches. */
+      const liveBg = previewBg;
+      if (liveBg && liveBg.canvasW && liveBg.canvasH) {
+        bg.canvasW = liveBg.canvasW;
+        bg.canvasH = liveBg.canvasH;
+        bg.canvasRatio = bg.canvasW / bg.canvasH;
+        bg.originRatio = liveBg.originRatio || bg.originRatio;
+        if (bg.camera && typeof bg.camera.orthographic === 'function') {
+          bg.camera.orthographic({
+            near: 0.1, far: 10001,
+            left: -bg.canvasW / 2, right: bg.canvasW / 2,
+            bottom: -bg.canvasH / 2, top: bg.canvasH / 2,
+            zoom: (liveBg.camera && liveBg.camera.zoom) || 1
+          });
+        }
+      }
+
+      renderBgFrame(bg, exportFrame);
+      pngCanvas = bg.gl.canvas;
     }
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    growToOutput(bg, width, height);
-    renderBgFrame(bg, state.previewFrame);
-    const pngSource = makeTransformCanvas(bg.gl.canvas, width, height, state.transform.rotation, state.transform.scale);
+
+    /* pngCanvas is the preview-sized render; makeTransformCanvas already
+       draws it into a width x height surface, which is the upscale. */
+    const pngSource = makeTransformCanvas(pngCanvas, width, height, state.transform.rotation, state.transform.scale);
     const blob = await new Promise((resolve) => pngSource.toBlob(resolve, 'image/png'));
     const buffer = await blob.arrayBuffer();
     const name = `color4bg-${currentGen().id}-${width}x${height}.png`;
@@ -975,6 +1571,7 @@ async function exportPng() {
     setStatusKey('exportFailed', { msg: translateError(e) }, 'err');
   } finally {
     if (bg) { try { bg.destroy(); } catch (_) {} }
+    if (pngBackend) { try { pngBackend.destroy(); } catch (_) {} }
     stage.remove();
   }
 }
@@ -1072,8 +1669,8 @@ function allPaletteCategories() {
   const recent = state.recent.map((r) => ({ name: r.name, colors: r.colors, category: r.category }));
   const custom = state.customPalettes.map((p) => ({ name: p.name, colors: p.colors, category: '__custom', customId: p.id }));
   return [
-    { name: '__custom', zh: '我的配色', en: 'My palettes', special: true, dot: custom[0]?.colors[0] || '#c8a15a', palettes: custom },
-    { name: '__favorites', zh: '收藏', en: 'Favorites', special: true, dot: '#c8a15a', palettes: favorites },
+    { name: '__custom', zh: '我的配色', en: 'My palettes', special: true, dot: custom[0]?.colors[0] || '#0071e3', palettes: custom },
+    { name: '__favorites', zh: '收藏', en: 'Favorites', special: true, dot: '#0071e3', palettes: favorites },
     { name: '__recent', zh: '最近使用', en: 'Recent', special: true, dot: '#6f6a62', palettes: recent },
     ...PALETTE_CATEGORIES
   ];
@@ -1238,7 +1835,7 @@ function applyPalette(colors, name, category) {
   while (six.length < 6) six.push(base[six.length % base.length]);
   commitColorBase(six);
   renderColors();
-  if (previewBg) previewBg.colors(state.colors.slice());
+  setColorsOn(previewBg || previewBackend, state.colors);
   recordRecent(category || state.paletteCategory, name, six);
   closePaletteModal();
   setStatusKey('paletteApplied', { name }, 'ok');
@@ -1502,7 +2099,17 @@ function snapshotState() {
     params: state.params,
     lightnessOffset: state.lightnessOffset,
     saturationOffset: state.saturationOffset,
-    rotation: state.transform.rotation
+    rotation: state.transform.rotation,
+    inPoint: els.inPoint ? els.inPoint.value : '0',
+    outPoint: els.outPoint ? els.outPoint.value : '10',
+    loopMode: els.loop ? els.loop.value : 'crossfade',
+    fade: els.fade ? els.fade.value : '2',
+    zoom: state.transform.scale,
+    exportW: els.width ? els.width.value : '',
+    exportH: els.height ? els.height.value : '',
+    fps: els.fps ? els.fps.value : '',
+    bitrate: els.bitrate ? els.bitrate.value : '',
+    preset: els.preset ? els.preset.value : ''
   });
 }
 
@@ -1523,6 +2130,18 @@ function restoreState(json) {
     if (state.params[p.name] === undefined) state.params[p.name] = p.value;
   }
 
+  /* export window is part of the document, so undo must restore it */
+  if (els.inPoint && snap.inPoint !== undefined) els.inPoint.value = snap.inPoint;
+  if (els.outPoint && snap.outPoint !== undefined) els.outPoint.value = snap.outPoint;
+  if (els.loop && snap.loopMode) els.loop.value = snap.loopMode;
+  if (els.fade && snap.fade !== undefined) els.fade.value = snap.fade;
+  if (els.width && snap.exportW) els.width.value = snap.exportW;
+  if (els.height && snap.exportH) els.height.value = snap.exportH;
+  if (els.fps && snap.fps) els.fps.value = snap.fps;
+  if (els.bitrate && snap.bitrate) els.bitrate.value = snap.bitrate;
+  if (els.preset && snap.preset) els.preset.value = snap.preset;
+  if (typeof window.__paintRange === 'function') window.__paintRange();
+
   els.seed.value = String(state.seed);
   if (els.lightVal) els.lightVal.textContent = signedInt(state.lightnessOffset);
   if (els.satVal) els.satVal.textContent = signedInt(state.saturationOffset);
@@ -1534,13 +2153,55 @@ function restoreState(json) {
     renderParams();
     applyAspect();
     makePreviewBg();
-    setTransform(snap.rotation || 0);
+    setTransform(snap.rotation || 0, snap.zoom);
   } finally {
     historySuspended = false;
   }
 }
 
-/** Record the pre-change state. Call once per user action, before mutating. */
+/**
+ * Record the pre-change state.
+ *
+ * HISTORY IS AUTOMATIC.
+ * This used to be called by hand from a dozen places, which guaranteed that
+ * every new control shipped without undo. Instead, a capture-phase listener
+ * (see installHistoryHooks) snapshots the document on the FIRST interaction of
+ * any gesture — mousedown, keydown, or the first `input` of a drag — so every
+ * control in the app is covered, including ones added later.
+ *
+ * Callers may still call it explicitly; the dedupe below makes that harmless.
+ */
+/* The document as it was before the control currently being edited. Captured
+   on pointerdown/focus, consumed by the `change` handler when a <select> or a
+   number input reports its value only AFTER it has moved. */
+let preEditSnapshot = null;
+
+function rememberPreEdit() {
+  if (historySuspended) return;
+  /* Only remember the FIRST pre-edit state of a gesture. pointerdown, focus
+     and the change handler can all fire for one edit; refreshing the snapshot
+     mid-gesture would record an already-changed document and undo would land
+     on the wrong value. */
+  if (preEditSnapshot) return;
+  preEditSnapshot = snapshotState();
+}
+
+/** Drop the remembered snapshot once the gesture is clearly over. */
+function clearPreEdit() { preEditSnapshot = null; }
+
+function commitPreEdit() {
+  if (historySuspended) return;
+  if (!preEditSnapshot) return;
+  const snap = preEditSnapshot;
+  preEditSnapshot = null;                     // always consume
+  if (snap === snapshotState()) return;       // nothing actually changed
+  const top = undoStack.length ? undoStack[undoStack.length - 1] : null;
+  if (top === snap) return;                   // already recorded by pointerdown
+  undoStack.push(snap);
+  if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+  redoStack.length = 0;
+}
+
 function pushHistory() {
   if (historySuspended) return;
   const snap = snapshotState();
@@ -1548,6 +2209,79 @@ function pushHistory() {
   undoStack.push(snap);
   if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
   redoStack.length = 0;
+}
+
+/**
+ * Install global history capture.
+ *
+ * One entry per gesture: we snapshot on pointerdown / keydown, not on every
+ * `input` event (a slider drag fires hundreds). Gestures are cheap to detect
+ * because the browser tells us when a pointer is down.
+ */
+function installHistoryHooks() {
+  const root = document;
+  const INTERACTIVE = 'input, select, textarea, button, [role="slider"]';
+
+  const snapshotFor = (el) => {
+    if (!el) return;
+    if (historySuspended) return;
+    // ignore controls that do not change the document
+    if (el.closest && el.closest('.modal:not(.open)')) return;
+    pushHistory();
+  };
+
+  /* pointer: begin of every gesture (covers drags, colour pickers, clicks) */
+  root.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const el = e.target.closest ? e.target.closest(INTERACTIVE) : null;
+    if (!el) return;
+    if (el.matches('select')) {
+      /* a <select> has not changed yet; stash the pre-edit doc for `change` */
+      rememberPreEdit();
+    } else {
+      /* drags/typing change immediately: record straight away */
+      snapshotFor(el);
+      rememberPreEdit();
+    }
+  }, true);
+
+  /* keyboard: arrows/enter/space on a focused control mutate it */
+  root.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;      // shortcuts are not edits
+    const el = document.activeElement;
+    if (!el || !el.matches) return;
+    if (!el.matches('input, select, textarea')) return;
+    if (e.key === 'Tab') return;
+    snapshotFor(el);
+  }, true);
+
+  /* remember the pre-edit document as soon as a field takes focus */
+  root.addEventListener('focusin', (e) => {
+    const el = e.target;
+    if (el && el.matches && el.matches('input, select, textarea')) rememberPreEdit();
+  }, true);
+
+  /* ---- selects and number inputs ----
+     A <select>'s value has ALREADY moved by the time `change` fires, so a
+     snapshot taken then would record the new value and undo would do nothing.
+     The reliable moment is just before the edit begins:
+       - pointerdown on the control (mouse / trackpad), or
+       - keydown on a focused control (keyboard).
+     Both are already captured above, but `change` alone also has to work for
+     programmatic edits and for <select> popups that never fire pointerdown on
+     the closed box — so it records the previous value it remembers from the
+     last snapshot, which is exactly what undo restores. */
+  root.addEventListener('change', (e) => {
+    if (historySuspended) return;
+    const el = e.target;
+    if (!el || !el.matches) return;
+    // prefer the true pre-edit document captured before the value moved
+    if (preEditSnapshot) { commitPreEdit(); return; }
+    // if the top of the stack already equals the pre-edit document, the
+    // pointerdown path recorded it; otherwise record now (it will hold the
+    // PREVIOUS values because we compare against the live document).
+    pushHistory();
+  }, true);
 }
 
 function undo() {
@@ -1580,15 +2314,148 @@ function redo() {
  * events
  * ------------------------------------------------------------------ */
 
+
+/* ------------------------------------------------------------------ *
+ * Time range slider (in / out)
+ *
+ * Two handles on one track. They write into the hidden #in-point / #out-point
+ * inputs, so readSettings() and every export path keep working untouched.
+ *
+ * Rules enforced while dragging:
+ *   - in  <= out - MIN_SPAN
+ *   - both live within [0, MAX_SECONDS]
+ *   - the visible span never collapses to nothing
+ * ------------------------------------------------------------------ */
+function initRangeSlider() {
+  const track = document.getElementById('range-track');
+  const fill = document.getElementById('range-fill');
+  const hIn = document.getElementById('range-in');
+  const hOut = document.getElementById('range-out');
+  const readout = document.getElementById('range-readout');
+  const maxLabel = document.getElementById('range-max');
+  if (!track || !hIn || !hOut) return;
+
+  const MIN_SPAN = 0.5;          // seconds; prevents a zero-length clip
+  const MAX = MAX_SECONDS;
+  /* The track spans the full allowed range so dragging has a stable frame of
+     reference; the initial window is 0..10s, which is a normal clip length. */
+
+  const get = () => ({
+    a: Math.max(0, Math.min(MAX, Number(els.inPoint.value) || 0)),
+    b: Math.max(0, Math.min(MAX, Number(els.outPoint.value) || MAX))
+  });
+
+  /* ---- scale of the track ----
+     The rail always represents 0..MAX so the handles keep a stable frame of
+     reference while you drag. To stop a short clip from bunching both handles
+     at the far left, the populated part of the rail is drawn faintly and the
+     selected span is the only saturated element, with its length shown
+     numerically. That reads as "this is the interval" rather than as a
+     control stuck at zero. */
+  const paint = () => {
+    const { a, b } = get();
+    const pa = (a / MAX) * 100;
+    const pb = (b / MAX) * 100;
+    fill.style.left = pa + '%';
+    fill.style.width = (pb - pa) + '%';
+    hIn.style.left = pa + '%';
+    hOut.style.left = pb + '%';
+    hIn.setAttribute('aria-valuenow', Math.round(a));
+    hOut.setAttribute('aria-valuenow', Math.round(b));
+    hIn.setAttribute('aria-valuetext', Math.round(a) + 's');
+    hOut.setAttribute('aria-valuetext', Math.round(b) + 's');
+    if (readout) readout.textContent = Math.round(a) + ' – ' + Math.round(b) + 's';
+    if (maxLabel) maxLabel.textContent = MAX + 's';
+  };
+
+  const commit = (a, b) => {
+    a = Math.round(a);
+    b = Math.round(b);
+    a = Math.max(0, Math.min(a, b - MIN_SPAN));
+    b = Math.min(MAX, Math.max(b, a + MIN_SPAN));
+    els.inPoint.value = String(a);
+    els.outPoint.value = String(b);
+    paint();
+    updateSummary();          // the export summary must track the span live
+  };
+
+  /* drag: pointer events so it works with a trackpad, a mouse and a pen */
+  const startDrag = (handle, which) => (ev) => {
+    ev.preventDefault();
+    handle.classList.add('dragging');
+    handle.setPointerCapture?.(ev.pointerId);
+
+    const rect = track.getBoundingClientRect();
+    /* Snap to whole seconds: the clip window is a duration, not a scrub
+       position, so 12.37s is noise rather than precision. */
+    const at = (clientX) => {
+      const t = (clientX - rect.left) / Math.max(1, rect.width);
+      return Math.round(Math.max(0, Math.min(1, t)) * MAX);
+    };
+
+    const move = (e) => {
+      const v = at(e.clientX);
+      const { a, b } = get();
+      if (which === 'in') commit(v, b);
+      else commit(a, v);
+    };
+    pushHistory();          // one undo entry per drag
+    const up = () => {
+      handle.classList.remove('dragging');
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  hIn.addEventListener('pointerdown', startDrag(hIn, 'in'));
+  hOut.addEventListener('pointerdown', startDrag(hOut, 'out'));
+
+  /* keyboard: arrows nudge by 0.5s, shifts by 5s */
+  const key = (handle, which) => (e) => {
+    const step = e.shiftKey ? 5 : 1;
+    let d = 0;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') d = -step;
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') d = step;
+    else return;
+    e.preventDefault();
+    const { a, b } = get();
+    if (which === 'in') commit(a + d, b);
+    else commit(a, b + d);
+  };
+  hIn.addEventListener('keydown', key(hIn, 'in'));
+  hOut.addEventListener('keydown', key(hOut, 'out'));
+
+  /* clicking the bare track moves the nearer handle there */
+  track.addEventListener('pointerdown', (e) => {
+    if (e.target !== track && e.target !== fill) return;
+    const rect = track.getBoundingClientRect();
+    const v = ((e.clientX - rect.left) / Math.max(1, rect.width)) * MAX;
+    const { a, b } = get();
+    if (Math.abs(v - a) <= Math.abs(v - b)) commit(v, b);
+    else commit(a, v);
+  });
+
+  paint();
+  window.__paintRange = paint;   // repaint when a generator resets the window
+  window.__rangeCommit = commit;
+}
+
+
 function bind() {
   els.seed.addEventListener('change', () => {
     pushHistory();
     state.seed = Math.max(1, Math.round(Number(els.seed.value) || 1000));
     els.seed.value = state.seed;
-    if (previewBg) {
+    if (previewBackend) {
+      state.previewFrame = 0;
+      requestAnimationFrame(() => renderAnyFrame(previewBackend, 0));
+    } else if (previewBg) {
       previewBg.reset(state.seed);
       state.previewFrame = 0;
-      requestAnimationFrame(() => renderBgFrame(previewBg, 0));
+      
+requestAnimationFrame(() => renderBgFrame(previewBg, 0));
     }
   });
 
@@ -1596,7 +2463,7 @@ function bind() {
     pushHistory();
     commitColorBase(state.colors.map(() => '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0')));
     renderColors();
-    if (previewBg) previewBg.colors(state.colors.slice());
+    setColorsOn(previewBg || previewBackend, state.colors);
   });
 
   els.paletteBtn.addEventListener('click', openPaletteModal);
@@ -1625,7 +2492,7 @@ function bind() {
 
   els.scrub.addEventListener('input', () => {
     state.previewFrame = Number(els.scrub.value);
-    if (previewBg) renderBgFrame(previewBg, state.previewFrame);
+    renderAnyFrame(previewBg || previewBackend, state.previewFrame);
     updateTimeUI();
   });
 
@@ -1649,6 +2516,9 @@ function bind() {
   });
   els.pngBtn.addEventListener('click', () => { exportPng().catch(() => {}); });
 
+  initRangeSlider();
+  installHistoryHooks();
+
   const syncLangSlider = () => {
     const isEn = state.lang === 'en';
     els.langSlider.setAttribute('aria-checked', isEn ? 'true' : 'false');
@@ -1660,6 +2530,46 @@ function bind() {
   });
   syncLangSlider();
   window.__syncLangSlider = syncLangSlider;
+
+  // ---- theme ----
+  // Three states: system -> light -> dark -> system. 'system' is the default
+  // and keeps tracking the OS, so a user who never touches this control gets
+  // the platform appearance and it follows sunset automatically.
+  const themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) {
+    const root = document.documentElement;
+    const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    const resolve = (pref) =>
+      (pref === 'day' || pref === 'night') ? pref : (mq && mq.matches ? 'night' : 'day');
+
+    const apply = (pref) => {
+      root.setAttribute('data-theme-pref', pref);
+      root.setAttribute('data-theme', resolve(pref));
+      try { localStorage.setItem('studio.theme', pref); } catch (_) {}
+      const label = pref === 'system'
+        ? '跟随系统 / Follow system'
+        : (pref === 'night' ? '夜间 / Dark' : '日间 / Light');
+      themeBtn.title = label;
+      themeBtn.setAttribute('aria-label', label);
+    };
+
+    themeBtn.addEventListener('click', () => {
+      const cur = root.getAttribute('data-theme-pref') || 'system';
+      const next = cur === 'system' ? 'day' : cur === 'day' ? 'night' : 'system';
+      apply(next);
+    });
+
+    // keep the icon honest while following the OS
+    if (mq) {
+      const sync = () => {
+        if ((root.getAttribute('data-theme-pref') || 'system') === 'system') {
+          root.setAttribute('data-theme', resolve('system'));
+        }
+      };
+      if (mq.addEventListener) mq.addEventListener('change', sync);
+      else if (mq.addListener) mq.addListener(sync);
+    }
+  }
 
   // lightness / saturation steppers
   const nudge = (dLight, dSat) => {
@@ -1713,10 +2623,23 @@ function bind() {
       closeSceneModal();
       return;
     }
-    if (e.code === 'Space' && e.target === document.body) {
-      e.preventDefault();
-      els.play.click();
-    }
+    if (e.code !== 'Space') return;
+    /* Space toggles playback from anywhere EXCEPT while typing into a text
+       field or when a menu is open. Using e.target === document.body meant
+       that merely touching a slider stole the shortcut. */
+    const t = e.target;
+    const tag = (t && t.tagName) ? t.tagName.toLowerCase() : '';
+    const typing = tag === 'input' && ['text','number','search','email','password','url'].includes(t.type);
+    const isTextarea = tag === 'textarea';
+    const isContentEditable = t && t.isContentEditable;
+    /* range sliders and <select> keep their own key behaviour for arrows, but
+       Space on them should still toggle playback */
+    if (typing || isTextarea || isContentEditable) return;
+    if (els.paletteModal.classList.contains('open')) return;
+    if (els.sceneModal.classList.contains('open')) return;
+    if (els.nameModal.classList.contains('open')) return;
+    e.preventDefault();
+    els.play.click();
   });
 }
 
@@ -1742,7 +2665,7 @@ function init() {
   state.params = {};
   for (const p of gen.params) state.params[p.name] = p.value;
 
-  els.scrub.max = String(MAX_SECONDS * PREVIEW_FPS);
+  syncScrubRange(gen);
   renderColors();
   applyLanguage();
   bind();
@@ -1764,6 +2687,12 @@ function init() {
   window.__studio = {
     state,
     exportMP4,
+    /* live preview handles, for diagnostics and automated checks */
+    getBackend: () => previewBackend,
+    getPreviewBg: () => previewBg,
+    currentGen,
+    renderBgFrame,
+    renderAnyFrame,
     setGenerator,
     makePreviewBg,
     renderBgFrame,
@@ -1771,8 +2700,34 @@ function init() {
     setTransform,
     applyPreviewTransform,
     openPaletteModal,
-    openSceneModal
+    openSceneModal,
+    loopPeriodOf,
+    planLoopExport,
+    debugHistory: () => ({ undo: undoStack.length, redo: redoStack.length,
+                           top: undoStack.length ? JSON.parse(undoStack[undoStack.length-1]).fps : null }),
+    undo, redo,
+    updateSummary
   };
 }
 
 init();
+
+/* ------------------------------------------------------------------ *
+ * build stamp
+ *
+ * The corner shows the version so it is obvious at a glance whether the app on
+ * screen is the build just made. Without it, a stale copy looks identical to a
+ * fresh one and every bug report becomes a guess.
+ * ------------------------------------------------------------------ */
+async function stampVersion() {
+  const el = document.getElementById('signature');
+  if (!el) return;
+  let ver = '';
+  try {
+    ver = (window.desktop && window.desktop.appVersion) ? await window.desktop.appVersion() : '';
+  } catch (_) {}
+  if (!ver) ver = 'dev';
+  el.innerHTML = 'ZION DESIGN <span class="ver">v' + ver + '</span>';
+}
+
+stampVersion();
